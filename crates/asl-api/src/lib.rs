@@ -183,6 +183,13 @@ pub enum Ressource<'a> {
     /// Il n'y a pas non plus de verbe pour RAFRAÎCHIR : la connexion EST le
     /// bail, et le keepalive de QUIC suffit.
     Annonce,
+    /// `/v1/annonce?fallback=roots` — **la même annonce, en repli aux
+    /// racines** (0.48.0, décision 113) : la machine dit que l'annuaire local
+    /// vers lequel une racine l'a renvoyée ne lui répond pas. La racine la
+    /// prend alors ici, **si le domaine le permet** (`roots_fallback`) ;
+    /// sinon, le `421` comme toujours. Une racine d'avant la 0.48.0 ne lit
+    /// pas la requête et rend le `421` : rien ne casse.
+    AnnonceEnRepli,
     /// `/v1/poussees` — **le flux par lequel les verdicts arrivent.**
     ///
     /// # POURQUOI UNE RESSOURCE, ALORS QUE LA RÉPONSE NE VIENT JAMAIS
@@ -695,7 +702,7 @@ impl Ressource<'_> {
     #[must_use]
     pub const fn verbes(&self) -> &'static [Methode] {
         match self {
-            Self::Annonce => &[Methode::Post],
+            Self::Annonce | Self::AnnonceEnRepli => &[Methode::Post],
             Self::Defi => &[Methode::Get, Methode::Post],
             Self::Comptes
             | Self::Attestation
@@ -820,7 +827,7 @@ impl Ressource<'_> {
             | Self::Version
             | Self::Racines
             | Self::Utilisateur { .. } => Exigence::Aucune,
-            Self::Annonce | Self::Poussees => Exigence::MachineAnnonce,
+            Self::Annonce | Self::AnnonceEnRepli | Self::Poussees => Exigence::MachineAnnonce,
             Self::Ou { .. }
             | Self::OuAnnuaire { .. }
             | Self::OuParNom { .. }
@@ -1151,9 +1158,16 @@ fn compteur_de_la_requete(requete: &[u8]) -> Result<u64, Erreur> {
     Ok(valeur)
 }
 
+/// La requête d'une annonce en repli aux racines (décision 113) — en
+/// anglais, comme tout nom nouveau.
+pub const REQUETE_DE_REPLI: &[u8] = b"fallback=roots";
+
 /// La table des chemins.
 fn router<'a>(segments: &[&'a str], requete: &'a [u8]) -> Result<Ressource<'a>, Erreur> {
     match segments {
+        // **LA SEULE REQUÊTE QUI CHANGE QUELQUE CHOSE** (décision 113) ; toute
+        // autre est ignorée, comme hier.
+        ["v1", "annonce"] if requete == REQUETE_DE_REPLI => Ok(Ressource::AnnonceEnRepli),
         ["v1", "annonce"] => Ok(Ressource::Annonce),
         ["v1", "defi"] => Ok(Ressource::Defi),
         ["v1", "comptes"] => Ok(Ressource::Comptes),

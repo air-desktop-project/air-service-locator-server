@@ -901,9 +901,11 @@ impl Entrepot {
         Ok(true)
     }
 
-    /// Confie ce domaine à cet annuaire, ou le rend aux racines avec `None`.
-    /// **Les droits se jugent avant** — le propriétaire, un annuaire accepté
-    /// à lui : voir [`Entrepot::hebergeur_de_domaine`].
+    /// Confie ce domaine à cet annuaire, ou le rend aux racines avec `None` —
+    /// et dit si le repli aux racines est permis (`roots_fallback`, décision
+    /// 113 ; sans annuaire, il ne s'écrit pas). **Les droits se jugent
+    /// avant** — le propriétaire, un annuaire accepté à lui : voir
+    /// [`Entrepot::hebergeur_de_domaine`].
     ///
     /// # Errors
     ///
@@ -912,6 +914,7 @@ impl Entrepot {
         &self,
         domaine: Identifiant,
         annuaire: Option<Identifiant>,
+        repli_aux_racines: bool,
     ) -> Result<(), Faute> {
         let ecriture = self.base.begin_write()?;
         let estampille = estampiller(&ecriture, self.racine)?;
@@ -919,6 +922,7 @@ impl Entrepot {
             provenance: Provenance::Ici,
             estampille,
             annuaire,
+            repli_aux_racines: repli_aux_racines && annuaire.is_some(),
         };
         appliquer_hebergement(&ecriture, domaine, &hebergement)?;
         let journalisee = journaliser_l_operation(
@@ -988,6 +992,29 @@ impl Entrepot {
     ///
     /// [`Faute::Base`] ou [`Faute::Enregistrement`].
     pub fn hebergeur_de_domaine(&self, domaine: Identifiant) -> Result<Option<Identifiant>, Faute> {
+        Ok(self
+            .hebergement_effectif(domaine)?
+            .map(|(annuaire, _)| annuaire))
+    }
+
+    /// Le repli aux racines est-il permis pour ce domaine (`roots_fallback`,
+    /// décision 113) ? **Seulement si l'hébergement VAUT** — un domaine qui se
+    /// lit aux racines n'a rien à replier.
+    ///
+    /// # Errors
+    ///
+    /// [`Faute::Base`] ou [`Faute::Enregistrement`].
+    pub fn repli_aux_racines(&self, domaine: Identifiant) -> Result<bool, Faute> {
+        Ok(self
+            .hebergement_effectif(domaine)?
+            .is_some_and(|(_, repli)| repli))
+    }
+
+    /// L'hébergeur effectif et son repli — la règle de la décision 48.
+    fn hebergement_effectif(
+        &self,
+        domaine: Identifiant,
+    ) -> Result<Option<(Identifiant, bool)>, Faute> {
         let lecture = self.base.begin_read()?;
         let Some(rangee) = ({
             let index = lecture.open_table(domaines::DOMAINES_PAR_COMPTE)?;
@@ -996,8 +1023,12 @@ impl Entrepot {
         }) else {
             return Ok(None);
         };
-        let Some(voulu) = hebergement_dans(&lecture.open_table(HEBERGEMENTS)?, domaine)?
-            .and_then(|hebergement| hebergement.annuaire)
+        let Some((voulu, repli)) = hebergement_dans(&lecture.open_table(HEBERGEMENTS)?, domaine)?
+            .and_then(|hebergement| {
+                hebergement
+                    .annuaire
+                    .map(|annuaire| (annuaire, hebergement.repli_aux_racines))
+            })
         else {
             return Ok(None);
         };
@@ -1005,7 +1036,7 @@ impl Entrepot {
         Ok(registre
             .accepte(voulu)
             .filter(|lu| lu.proprietaire == rangee.proprietaire)
-            .map(|lu| lu.annuaire))
+            .map(|lu| (lu.annuaire, repli)))
     }
 
     /// Le registre, dans une transaction de lecture.

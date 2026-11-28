@@ -2492,7 +2492,7 @@ async fn un_annuaire_local_publie_ses_locateurs_et_les_racines_les_repliquent() 
             .decider_d_une_inscription(n_speedy, true, alice)
             .expect("accepté");
         entrepot
-            .confier_domaine(domaine, Some(n_speedy))
+            .confier_domaine(domaine, Some(n_speedy), false)
             .expect("confié");
     }
 

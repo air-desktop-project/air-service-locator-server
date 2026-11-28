@@ -301,11 +301,13 @@ impl Service<'_> {
     }
 
     /// `PUT` / `DELETE /v1/domaines/{d}/hebergeur` — le propriétaire confie
-    /// son domaine à SON annuaire accepté, ou le rend aux racines.
+    /// son domaine à SON annuaire accepté, ou le rend aux racines ; et permet
+    /// ou non le repli aux racines (`roots_fallback`, décision 113).
     pub(super) fn confier_un_domaine(
         &self,
         domaine: Identifiant,
         annuaire: Option<Identifiant>,
+        repli_aux_racines: bool,
     ) -> Trouvaille {
         let Some(compte) = self.compte_de_la_connexion() else {
             return Trouvaille::Rien;
@@ -334,7 +336,10 @@ impl Service<'_> {
                 return Trouvaille::Rien;
             }
         }
-        match self.entrepot.confier_domaine(domaine, annuaire) {
+        match self
+            .entrepot
+            .confier_domaine(domaine, annuaire, repli_aux_racines)
+        {
             Ok(()) => Trouvaille::Fait,
             Err(_) => Trouvaille::Rien,
         }

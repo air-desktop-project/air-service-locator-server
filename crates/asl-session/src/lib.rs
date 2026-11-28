@@ -291,6 +291,10 @@ pub enum Besoin<'a> {
     /// le droit d'en faire » ; `asl_annuaire::Session::ouvrir` décide du reste,
     /// et `asl_auth::decider_annonce` de la permission.
     Annoncer,
+    /// La même annonce, **en repli aux racines** (0.48.0, décision 113) :
+    /// l'étage 3 la prend ici si le domaine de la machine le permet, et rend
+    /// le `421` sinon. Elle se compose comme [`Besoin::Annoncer`].
+    AnnoncerEnRepli,
     /// Où se trouve ce service, sur cette machine.
     ///
     /// **CE BESOIN EN CACHE QUATRE** : le demandeur (pour ses capacités et son
@@ -936,6 +940,8 @@ pub enum Besoin<'a> {
         domaine: Identifiant,
         /// L'annuaire, ou rien : les racines.
         annuaire: Option<Identifiant>,
+        /// Le repli aux racines est-il permis (`roots_fallback`, décision 113) ?
+        repli_aux_racines: bool,
     },
 }
 
@@ -1635,6 +1641,7 @@ pub const fn servie_par_un_annuaire_local(ressource: &Ressource<'_>) -> bool {
         ressource,
         Ressource::Defi
             | Ressource::Annonce
+            | Ressource::AnnonceEnRepli
             | Ressource::Poussees
             | Ressource::Vu
             | Ressource::Version
@@ -1782,7 +1789,7 @@ pub fn besoin<'a>(session: &Session, tete: &RequestHead<'a>, corps: &'a [u8]) ->
         // un seul point, en UDP, sinon `400` — la requête est bien formée en
         // JSON, mais elle dit de l'écho ce que l'écho n'est pas. Tout autre
         // défaut du message reste à l'étage 3, qui le refuse comme avant.
-        Ressource::Annonce => {
+        Ressource::Annonce | Ressource::AnnonceEnRepli => {
             let mut tampons = asl_proto::cadrage::Tampons::nouveaux();
             match asl_proto::Annonce::decoder(corps, &mut tampons) {
                 Ok(annonce)
@@ -1790,6 +1797,9 @@ pub fn besoin<'a>(session: &Session, tete: &RequestHead<'a>, corps: &'a [u8]) ->
                         && !asl_proto::forme_d_echo(annonce.points) =>
                 {
                     Besoin::Deja(StatusCode::BAD_REQUEST)
+                }
+                _ if matches!(resolu.ressource, Ressource::AnnonceEnRepli) => {
+                    Besoin::AnnoncerEnRepli
                 }
                 _ => Besoin::Annoncer,
             }
@@ -2061,11 +2071,13 @@ pub fn besoin<'a>(session: &Session, tete: &RequestHead<'a>, corps: &'a [u8]) ->
             asl_api::Methode::Delete => Besoin::ConfierDomaine {
                 domaine,
                 annuaire: None,
+                repli_aux_racines: false,
             },
             _ => match asl_api::annuaire::Hebergeur::decoder(corps) {
                 Ok(demande) => Besoin::ConfierDomaine {
                     domaine,
                     annuaire: Some(demande.annuaire),
+                    repli_aux_racines: demande.repli_aux_racines,
                 },
                 Err(_) => Besoin::Deja(StatusCode::BAD_REQUEST),
             },
@@ -2531,7 +2543,7 @@ pub fn repondre<'o>(
         }
         // **L'ANNONCE EST PRISE À L'ÉTAGE 3**, qui tient le vivier. Ici, on ne
         // fait qu'habiller ce qu'il rend.
-        Besoin::Annoncer => match trouvaille {
+        Besoin::Annoncer | Besoin::AnnoncerEnRepli => match trouvaille {
             Trouvaille::Annoncee(corps) => composer(StatusCode::OK, JSON_MEDIA, corps, sortie),
             // **`421`, ET NON UN REFUS** (`protocole.md` §3 ter, 0.28.0) : la
             // machine a le droit d'annoncer, mais pas ICI — son domaine est
@@ -9878,14 +9890,34 @@ mod annuaires_locaux {
             ),
             Besoin::ConfierDomaine {
                 domaine: d,
-                annuaire: Some(n)
+                annuaire: Some(n),
+                repli_aux_racines: false
+            }
+        );
+        // **DÉCISION 113** : le repli aux racines, dans le même geste.
+        let avec_repli = alloc::format!(
+            r#"{{"annuaire":"{}","roots_fallback":true}}"#,
+            n.texte().as_str()
+        );
+        assert_eq!(
+            lire(
+                &appareil,
+                b"PUT",
+                chemin_hebergeur.as_bytes(),
+                avec_repli.as_bytes()
+            ),
+            Besoin::ConfierDomaine {
+                domaine: d,
+                annuaire: Some(n),
+                repli_aux_racines: true
             }
         );
         assert_eq!(
             lire(&appareil, b"DELETE", chemin_hebergeur.as_bytes(), b""),
             Besoin::ConfierDomaine {
                 domaine: d,
-                annuaire: None
+                annuaire: None,
+                repli_aux_racines: false
             }
         );
         assert_eq!(
@@ -10046,6 +10078,7 @@ mod annuaires_locaux {
             Besoin::ConfierDomaine {
                 domaine: un(Genre::Domaine, 2),
                 annuaire: Some(n),
+                repli_aux_racines: false,
             },
         ] {
             assert_eq!(
@@ -10383,6 +10416,40 @@ mod voie_de_l_annuaire_local {
         assert_eq!(MAL_ADRESSEE.value(), 421);
         assert_eq!(champ(&reponse, b"content-type"), Some(JSON_MEDIA));
         assert_eq!(reponse.body(), corps);
+        // **DÉCISION 113** : l'annonce en repli se compose comme l'annonce —
+        // `421` si l'étage 3 la renvoie, `200` s'il la prend.
+        let en_repli = besoin(
+            &session,
+            &tete(b"POST", b"/v1/annonce?fallback=roots"),
+            b"{}",
+        );
+        assert_eq!(en_repli, Besoin::AnnoncerEnRepli);
+        let reponse = repondre(
+            &mut session,
+            &en_repli,
+            &Trouvaille::Ailleurs(corps.to_vec()),
+            None,
+            &mut sortie,
+        );
+        assert_eq!(reponse.status(), MAL_ADRESSEE);
+        let reponse = repondre(
+            &mut session,
+            &en_repli,
+            &Trouvaille::Annoncee(b"{}".to_vec()),
+            None,
+            &mut sortie,
+        );
+        assert_eq!(reponse.status(), StatusCode::OK);
+        // L'écho mal formé est refusé en repli comme ailleurs.
+        let echo = br#"{"machine":"m-x","service":"asl-echo","points":[]}"#;
+        let _ = besoin(
+            &session,
+            &tete(b"POST", b"/v1/annonce?fallback=roots"),
+            echo,
+        );
+        assert!(crate::servie_par_un_annuaire_local(
+            &asl_api::Ressource::AnnonceEnRepli
+        ));
     }
 
     /// **Décision 62** : un annuaire local ne sert que la preuve, l'annonce et

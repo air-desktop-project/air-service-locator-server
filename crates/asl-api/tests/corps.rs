@@ -3010,6 +3010,7 @@ mod domaines {
             alias: Some("Maison"),
             droits: &DROITS_DU_PROPRIETAIRE,
             sorte: None,
+            repli_aux_racines: false,
         };
         let combien = rendu.encoder(&mut sortie).unwrap();
         assert_eq!(
@@ -3057,6 +3058,23 @@ mod domaines {
         let texte = core::str::from_utf8(&sortie[..combien]).unwrap();
         assert!(
             texte.contains(&format!("\"heberge_par\":\"{}\"", n.texte().as_str())),
+            "{texte}"
+        );
+        assert!(!texte.contains("roots_fallback"), "{texte}");
+        // **LE REPLI PERMIS** (décision 113) : une chaîne, juste après.
+        let combien = DomaineRendu {
+            heberge_par: Some(n),
+            repli_aux_racines: true,
+            ..rendu
+        }
+        .encoder(&mut sortie)
+        .unwrap();
+        let texte = core::str::from_utf8(&sortie[..combien]).unwrap();
+        assert!(
+            texte.contains(&format!(
+                "\"heberge_par\":\"{}\",\"roots_fallback\":\"allowed\",\"droits\"",
+                n.texte().as_str()
+            )),
             "{texte}"
         );
 
@@ -3449,8 +3467,35 @@ mod annuaires {
         let corps = format!("{{\"annuaire\":\"{}\"}}", n.texte().as_str());
         assert_eq!(
             Hebergeur::decoder(corps.as_bytes()),
-            Ok(Hebergeur { annuaire: n })
+            Ok(Hebergeur {
+                annuaire: n,
+                repli_aux_racines: false
+            })
         );
+        // **DÉCISION 113** : `roots_fallback`, vrai ou faux.
+        for repli in [true, false] {
+            let corps = format!(
+                "{{\"annuaire\":\"{}\", \"roots_fallback\" : {repli} }}",
+                n.texte().as_str()
+            );
+            assert_eq!(
+                Hebergeur::decoder(corps.as_bytes()),
+                Ok(Hebergeur {
+                    annuaire: n,
+                    repli_aux_racines: repli
+                })
+            );
+        }
+        assert!(Hebergeur::decoder(br#"{"autre":"x"}"#).is_err());
+        for queue in [
+            r#","roots_fallback":1}"#,
+            r#","autre":true}"#,
+            r#","roots_fallback":true x}"#,
+            r#"} x"#,
+        ] {
+            let corps = format!("{{\"annuaire\":\"{}\"{queue}", n.texte().as_str());
+            assert!(Hebergeur::decoder(corps.as_bytes()).is_err(), "{corps}");
+        }
         let d = un(Genre::Domaine, 3);
         let faux = format!("{{\"annuaire\":\"{}\"}}", d.texte().as_str());
         assert!(Hebergeur::decoder(faux.as_bytes()).is_err());

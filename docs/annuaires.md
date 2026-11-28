@@ -519,30 +519,73 @@ N fois de suite se SIGNALE.** Pour la voie entre membres (le tireur) :
 
 Le même principe s'applique à l'écho (dépôt client) : un écho que les racines
 renvoient vers un annuaire local muet le dit en `ALERTE` au lieu de boucler en
-silence, et recule entre deux tours.
+silence, et recule entre deux tours — ou, si le domaine le permet, tient son
+bail aux racines (décision 113).
 
-**QUESTION OUVERTE — tenir le bail aux racines quand l'annuaire local se tait.**
-Casser la boucle du renvoi pour de bon demanderait qu'un écho (ou `asl
-announce`) dont l'annuaire local ne répond pas **tienne son bail directement
-à une racine**, le temps que l'annuaire revienne. **Ce n'est pas tranché, parce
-que cela touche l'autorité par domaine (§2 bis)** : l'annuaire local fait
-autorité sur les services des domaines qu'il héberge, c'est lui qui frappe
-leurs `s-…`, et C11 refuse aux racines d'affirmer ce qui est à lui. Les pistes,
-à trancher par Thierry :
+**Décidé (2026-11-28, Thierry ; décision 113 — la piste β) : le REPLI AUX
+RACINES est un réglage du domaine.** Casser la boucle du renvoi touche
+l'autorité par domaine (§2 bis, C11) : l'annuaire local fait autorité sur les
+services des domaines qu'il héberge. **C'est donc au propriétaire du domaine
+de dire s'il accepte qu'une machine tienne son bail aux racines quand
+l'annuaire local ne lui répond pas** — pas à la racine, ni à la machine.
+Trois pistes étaient écrites : α (un secours décidé par la racine) et γ (ne
+renvoyer qu'à un annuaire dont la joignabilité est prouvée) sont écartées ;
+β est retenue.
 
-- **(α)** la racine accepte un bail direct marqué « renvoi non suivi :
-  annuaire local muet », **en secours seulement** : l'état vivant y est tenu
-  sous la responsabilité de la racine, jamais réécrit dans l'annuaire local,
-  et le bail est rendu à l'annuaire local dès qu'il se rejoint — au prix d'une
-  double tenue à départager (`s-…` frappés de deux côtés, la piste A de
-  l'identifiant dérivé le règle) ;
-- **(β)** le domaine le permet ou non : un réglage du propriétaire, « repli
-  aux racines permis », que la racine lit avant d'accepter — l'autorité reste
-  au domaine ;
-- **(γ)** pas de bail direct : la racine ne renvoie qu'à un annuaire local
-  dont un membre a **prouvé** qu'il est joignable du réseau des daemons (une
-  sonde faite par un daemon renvoyé, et rapportée) — plus lent à construire,
-  sans toucher à l'autorité.
+- **Le réglage** : `roots_fallback`, dans le geste même qui confie le domaine,
+  `PUT /v1/domaines/{d}/hebergeur` avec
+  `{"annuaire":"n-…","roots_fallback":true}`. Absent, il vaut `false` : un
+  corps d'hier se lit comme hier, **et un nouveau `PUT` sans le champ le
+  retire** — le geste dit tout l'hébergement. `DELETE` rend le domaine aux
+  racines, et il n'y a plus rien à replier.
+- **Il se range dans l'hébergement**, sans un octet de plus : l'octet
+  d'étiquette vaut `0` (les racines), `1` (l'annuaire), **`3` (l'annuaire et
+  le repli)** ; `2` se refuse. Il se réplique avec lui (`domaine-hebergeur`,
+  le plus récent gagne). Une racine d'avant la 0.48.0 refuse le `3` : **les
+  deux racines se mettent à jour ensemble.** Il ne VAUT que si
+  l'hébergement vaut (décision 48).
+- **Il se lit** dans `GET /v1/domaines` et `GET /v1/domaines/{d}` :
+  `"roots_fallback":"allowed"` juste après `heberge_par`, absent sinon — une
+  chaîne, comme `sorte`, pour qu'un décodeur déployé l'ignore.
+- **La demande de repli** : une machine dont l'annuaire local ne répond pas
+  revient aux racines et annonce `POST /v1/annonce?fallback=roots` — la même
+  annonce, la même exigence (`annonce`). Toute autre requête sur
+  `/v1/annonce` est ignorée, comme hier. **Si le domaine le permet, la racine
+  tient le bail** et le dit au journal (« repli aux racines : m-… tient son
+  bail ici ») ; **sinon, le `421`**, et la machine garde le comportement
+  signalé de la décision 111. Une racine d'avant la 0.48.0 ignore la requête
+  et rend le `421` : rien ne casse. L'annonce ordinaire est toujours
+  renvoyée : on ne replie que ce que la machine dit ne pas joindre.
+- **Ce que la racine en rend** : un bail tenu en repli est dans SON vivier ;
+  pour cette machine et ce service, **il l'emporte sur l'état fédéré**, qui
+  n'en sait rien (`GET /v1/ou`, `GET /v1/machines/{m}/services`, l'état
+  d'écho). Le `s-…` est le même des deux côtés : il est dérivé (piste A,
+  0.37.0).
+- **Le retour** : la machine qui tient un bail en repli **sonde l'annuaire
+  local toutes les trente secondes, sur une autre socket, sans lâcher son
+  bail** ; dès qu'il répond, elle ferme le bail des racines et s'annonce chez
+  lui. L'annuaire local reprend alors ce qui est à lui ; la racine n'a rien
+  à défaire, le bail tombe avec sa connexion.
+- **Ce qui n'est pas fait** : l'attache de `asl-client-tokio` (les daemons
+  tiers) ne demande pas encore le repli — seuls `asl echo` et `asl announce`
+  le font.
+
+**L'activer pour le domaine de la maison, au déploiement.** Le domaine
+`air-dictator-house` (`d-4M7FFS0Q7WMYSYF1EZ032XDEVD`) est confié à
+`n-7MSV5RPCXBZH25PQM4ZPE5X87P`. Une fois les deux racines en 0.48.0, depuis un
+appareil du compte propriétaire (c'est une décision du compte, sous
+biométrie) :
+
+```
+PUT /v1/domaines/d-4M7FFS0Q7WMYSYF1EZ032XDEVD/hebergeur
+{"annuaire":"n-7MSV5RPCXBZH25PQM4ZPE5X87P","roots_fallback":true}
+```
+
+puis vérifier `"roots_fallback":"allowed"` dans `GET /v1/domaines`. **Les
+applications ne l'envoient pas encore** (`AnnuaireReel.confier` n'écrit que
+`annuaire`) : il faut leur ajouter un interrupteur « Repli aux racines » sur
+l'écran du domaine — et, tant qu'elles ne l'ont pas, **re-confier le domaine
+depuis une app d'avant retire le réglage**.
 
 ### L'identifiant d'un service dans une paire — un défaut constaté, et les pistes
 

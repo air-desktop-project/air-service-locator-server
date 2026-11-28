@@ -224,11 +224,22 @@ impl DecisionDInscription {
 // ── Confier un domaine ──────────────────────────────────────────────────────
 
 /// Le corps de `PUT /v1/domaines/{d}/hebergeur` : `{"annuaire": "n-…"}`.
+///
+/// **Depuis 0.48.0 (décision 113)**, le propriétaire peut y ajouter
+/// `"roots_fallback": true` : le **repli aux racines** — une machine du
+/// domaine tient alors son bail aux racines quand l'annuaire local ne lui
+/// répond pas. Absent, il vaut `false`, et le corps d'hier se lit comme hier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hebergeur {
     /// L'annuaire — son titulaire.
     pub annuaire: Identifiant,
+    /// Le repli aux racines est-il permis (décision 113) ?
+    pub repli_aux_racines: bool,
 }
+
+/// Le champ du repli aux racines (décision 113) — en anglais, comme tout nom
+/// de réglage nouveau.
+pub const CHAMP_REPLI_AUX_RACINES: &str = "roots_fallback";
 
 impl Hebergeur {
     /// Décode un hébergeur.
@@ -236,14 +247,40 @@ impl Hebergeur {
     /// # Erreurs
     ///
     /// Celles du cadrage, plus [`Erreur::IdentifiantInvalide`] quand ce n'est
-    /// pas un `n-…`.
+    /// pas un `n-…`, et [`Erreur::JsonAttendu`] quand `roots_fallback` n'est
+    /// ni `true` ni `false`.
     pub fn decoder(octets: &[u8]) -> Result<Self, Erreur> {
         let mut lecteur = ouvrir(octets, CHAMP_ANNUAIRE)?;
         let position = lecteur.position();
         let annuaire = Identifiant::analyser_genre(Genre::Annuaire, lecteur.chaine()?)
             .map_err(|_| Erreur::IdentifiantInvalide { position })?;
+        lecteur.sauter_blancs();
+        let mut repli_aux_racines = false;
+        if lecteur.regarder() == Some(b',') {
+            lecteur.avancer();
+            champ(&mut lecteur, CHAMP_REPLI_AUX_RACINES)?;
+            lecteur.sauter_blancs();
+            repli_aux_racines = lire_un_booleen(&mut lecteur)?;
+        }
         fermer(&mut lecteur)?;
-        Ok(Self { annuaire })
+        Ok(Self {
+            annuaire,
+            repli_aux_racines,
+        })
+    }
+}
+
+/// Lit `true` ou `false`.
+fn lire_un_booleen(lecteur: &mut Lecteur<'_>) -> Result<bool, Erreur> {
+    if lecteur.mot("true") {
+        Ok(true)
+    } else if lecteur.mot("false") {
+        Ok(false)
+    } else {
+        Err(Erreur::JsonAttendu {
+            position: lecteur.position(),
+            attendu: "true ou false",
+        })
     }
 }
 
@@ -803,16 +840,7 @@ impl DeclarationDePair {
             lecteur.avancer();
             champ(&mut lecteur, CHAMP_ADRESSES)?;
             lecteur.sauter_blancs();
-            adresses = if lecteur.mot("true") {
-                true
-            } else if lecteur.mot("false") {
-                false
-            } else {
-                return Err(Erreur::JsonAttendu {
-                    position: lecteur.position(),
-                    attendu: "true ou false",
-                });
-            };
+            adresses = lire_un_booleen(&mut lecteur)?;
         }
         fermer(&mut lecteur)?;
         Ok(Self { pair, adresses })

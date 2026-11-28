@@ -624,6 +624,20 @@ fn l_annonce_exige_la_capacite_d_annoncer_et_non_celle_de_lire() {
     assert_eq!(lecture.exigence, Exigence::MachineLecture);
 }
 
+#[test]
+fn l_annonce_en_repli_se_route_comme_l_annonce() {
+    // **DÉCISION 113** : `?fallback=roots`, et seulement lui ; toute autre
+    // requête est ignorée, comme hier.
+    for (methode, sert) in [(Methode::Post, true), (Methode::Get, false)] {
+        let resolu = resoudre(methode, b"/v1/annonce?fallback=roots").expect("elle se route");
+        assert_eq!(resolu.ressource, Ressource::AnnonceEnRepli);
+        assert_eq!(resolu.sert, sert, "{methode:?}");
+        assert_eq!(resolu.exigence, Exigence::MachineAnnonce);
+    }
+    let autre = resoudre(Methode::Post, b"/v1/annonce?fallback=ailleurs").expect("elle se route");
+    assert_eq!(autre.ressource, Ressource::Annonce);
+}
+
 // ── La route qui manquait ───────────────────────────────────────────────────
 
 #[test]

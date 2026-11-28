@@ -1338,6 +1338,7 @@ fn hebergement(estampille: Estampille, annuaire: Option<Identifiant>) -> asl_reg
         provenance: Provenance::Ici,
         estampille,
         annuaire,
+        repli_aux_racines: false,
     }
 }
 
@@ -2399,7 +2400,7 @@ fn les_inscriptions_convergent_vers_ce_que_les_regles_annoncent() {
     // Le premier domaine de c1, confié à n2 — l'annuaire d'un autre compte :
     // posé, peut-être par une racine fautive, il ne s'héberge pas là.
     let p1 = asl_registre::premier_domaine(un(Genre::Utilisateur, 1));
-    base.confier_domaine(p1, Some(un(Genre::Annuaire, 2)))
+    base.confier_domaine(p1, Some(un(Genre::Annuaire, 2)), false)
         .expect("posé");
     assert_eq!(base.hebergeur_de_domaine(p1).expect("lisible"), None);
     // Les en attente, pour les administrateurs : n3 seul.
@@ -3648,7 +3649,7 @@ fn les_administrateurs_du_domaine_racine_y_rangent_leurs_machines() {
 
     // **L'hébergement ne s'y applique pas** : même écrit, le domaine racine
     // se lit aux racines.
-    base.confier_domaine(racine, Some(un(Genre::Annuaire, 0x51)))
+    base.confier_domaine(racine, Some(un(Genre::Annuaire, 0x51)), false)
         .expect("écrit");
     assert_eq!(base.hebergeur_de_domaine(racine).expect("lisible"), None);
     let _ = std::fs::remove_file(&chemin);
