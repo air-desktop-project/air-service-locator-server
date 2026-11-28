@@ -910,7 +910,7 @@ pub enum Besoin<'a> {
     DeclarerPaire {
         /// Le `n-…` de son `--peer-key`, s'il en a un.
         pair: Option<Identifiant>,
-        /// Il demande aussi où joindre les membres (0.47.0, décision 110).
+        /// Il demande aussi où joindre les membres (0.48.0, décision 110).
         adresses: bool,
     },
     /// `GET /v1/racines` — l'identité et les locateurs des racines
@@ -950,7 +950,7 @@ pub struct VoieVersLePair {
     /// racine tient pour lui (`replication.md` §5.3).
     pub applique: u64,
     /// Combien d'ouvertures de la voie sortante ont échoué de suite — zéro
-    /// dès qu'elle s'ouvre (0.47.0, décision 111).
+    /// dès qu'elle s'ouvre (0.48.0, décision 111).
     pub echecs: u32,
 }
 
@@ -1348,7 +1348,7 @@ pub enum Trouvaille {
     Racines(alloc::vec::Vec<alloc::vec::Vec<u8>>),
     /// L'annuaire d'un membre et ses membres acceptés (0.36.0, décision 70).
     Paire(asl_api::annuaire::PaireRendue),
-    /// La paire **et où joindre ses membres**, déjà encodée (0.47.0,
+    /// La paire **et où joindre ses membres**, déjà encodée (0.48.0,
     /// décision 110).
     PaireAdressee(alloc::vec::Vec<u8>),
     /// De quoi décider d'un jeton d'écho, et le jeton (décision 91).
@@ -3627,7 +3627,7 @@ const REPLICATION_CORPS_MAX: usize = 200;
 ///
 /// Avec un pair :
 /// `{"pair":"n-…","voie":"ouverte","compteur":4812,"ecrit":4801,"applique":4790,"echecs":0}`
-/// — `echecs` depuis 0.47.0 (décision 111) — `voie` vaut `ouverte` ou `coupée`. Sans pair :
+/// — `echecs` depuis 0.48.0 (décision 111) — `voie` vaut `ouverte` ou `coupée`. Sans pair :
 /// `{"voie":"seule","compteur":4812,"ecrit":4801}`, et **ni `pair` ni
 /// `applique`** : il n'y a personne dont on applique quoi que ce soit, et un
 /// champ nul aurait l'air d'une valeur. Un lecteur regarde `voie` d'abord ;

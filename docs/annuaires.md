@@ -496,7 +496,7 @@ avec `--peer-key`, et seulement chez un annuaire **local** (il faut
   mentirait sur l'adresse ne ferait qu'empêcher la voie — ce qu'elle peut
   déjà, en refusant de servir.
 - **Compatibilité** : le drapeau n'est écrit que s'il est vrai, et une racine
-  d'avant la 0.47.0 le refuse (`400`) ; le membre le dit et redemande la paire
+  d'avant la 0.48.0 le refuse (`400`) ; le membre le dit et redemande la paire
   sans lui — la paire se juge encore, l'adresse ne vient pas. **Les racines se
   mettent à jour d'abord.** `--peer hôte:port` reste permis, et parle comme
   hier. Entre deux racines, `--peer` dit toujours une adresse.

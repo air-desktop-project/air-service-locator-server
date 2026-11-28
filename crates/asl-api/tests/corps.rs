@@ -3673,7 +3673,7 @@ mod annuaires {
                     declaration
                 );
                 // **SANS LE DRAPEAU, LA FORME D'HIER, À L'OCTET** (décision
-                // 110) : une racine d'avant la 0.47.0 la lit toujours.
+                // 110) : une racine d'avant la 0.48.0 la lit toujours.
                 assert_eq!(
                     sortie[..combien].windows(8).any(|f| f == b"adresses"),
                     adresses

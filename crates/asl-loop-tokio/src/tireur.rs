@@ -106,7 +106,7 @@ const BRUIT_CENTIEMES: u64 = 20;
 pub struct EtatDeLaVoie {
     /// La connexion sortante est-elle ouverte et prouvée ?
     ouverte: AtomicBool,
-    /// Combien d'ouvertures ont échoué de suite (0.47.0, décision 111).
+    /// Combien d'ouvertures ont échoué de suite (0.48.0, décision 111).
     echecs: AtomicU32,
 }
 
@@ -121,7 +121,7 @@ impl EtatDeLaVoie {
     }
 
     /// Combien d'ouvertures ont échoué de suite — zéro dès qu'une voie
-    /// s'ouvre (0.47.0, décision 111). C'est ce que `GET /v1/replication`
+    /// s'ouvre (0.48.0, décision 111). C'est ce que `GET /v1/replication`
     /// rend, pour qu'un écran dise « la paire ne se joint plus » plutôt
     /// que rien.
     #[must_use]
@@ -171,7 +171,7 @@ pub struct Tireur {
     /// ou son identité `n-…` seule (décision 110), et alors les adresses
     /// viennent de [`Self::adresses_du_pair`].
     pub adresse: String,
-    /// **Où joindre le pair selon les racines** (0.47.0, décision 110), quand
+    /// **Où joindre le pair selon les racines** (0.48.0, décision 110), quand
     /// `--peer` ne dit que son identité : relu à chaque session. `None` :
     /// l'adresse réglée sert.
     pub adresses_du_pair: Option<Arc<crate::federation::AdressesDuPair>>,
@@ -758,7 +758,7 @@ pub(crate) enum Verdict {
 }
 
 /// Le compte des ouvertures manquées de suite, et quand le redire
-/// (0.47.0, décision 111).
+/// (0.48.0, décision 111).
 #[derive(Debug)]
 pub(crate) struct Alarme {
     /// Le seuil.
