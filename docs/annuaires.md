@@ -496,7 +496,7 @@ avec `--peer-key`, et seulement chez un annuaire **local** (il faut
   mentirait sur l'adresse ne ferait qu'empêcher la voie — ce qu'elle peut
   déjà, en refusant de servir.
 - **Compatibilité** : le drapeau n'est écrit que s'il est vrai, et une racine
-  d'avant la 0.48.0 le refuse (`400`) ; le membre le dit et redemande la paire
+  d'avant la 0.52.0 le refuse (`400`) ; le membre le dit et redemande la paire
   sans lui — la paire se juge encore, l'adresse ne vient pas. **Les racines se
   mettent à jour d'abord.** `--peer hôte:port` reste permis, et parle comme
   hier. Entre deux racines, `--peer` dit toujours une adresse.
@@ -541,7 +541,7 @@ renvoyer qu'à un annuaire dont la joignabilité est prouvée) sont écartées ;
 - **Il se range dans l'hébergement**, sans un octet de plus : l'octet
   d'étiquette vaut `0` (les racines), `1` (l'annuaire), **`3` (l'annuaire et
   le repli)** ; `2` se refuse. Il se réplique avec lui (`domaine-hebergeur`,
-  le plus récent gagne). Une racine d'avant la 0.48.0 refuse le `3` : **les
+  le plus récent gagne). Une racine d'avant la 0.52.0 refuse le `3` : **les
   deux racines se mettent à jour ensemble.** Il ne VAUT que si
   l'hébergement vaut (décision 48).
 - **Il se lit** dans `GET /v1/domaines` et `GET /v1/domaines/{d}` :
@@ -553,13 +553,16 @@ renvoyer qu'à un annuaire dont la joignabilité est prouvée) sont écartées ;
   `/v1/annonce` est ignorée, comme hier. **Si le domaine le permet, la racine
   tient le bail** et le dit au journal (« repli aux racines : m-… tient son
   bail ici ») ; **sinon, le `421`**, et la machine garde le comportement
-  signalé de la décision 111. Une racine d'avant la 0.48.0 ignore la requête
+  signalé de la décision 111. Une racine d'avant la 0.52.0 ignore la requête
   et rend le `421` : rien ne casse. L'annonce ordinaire est toujours
   renvoyée : on ne replie que ce que la machine dit ne pas joindre.
-- **Ce que la racine en rend** : un bail tenu en repli est dans SON vivier ;
+- **Ce que la racine en rend** : un bail tenu en repli est dans SON vivier,
+  **marqué comme tel** ;
   pour cette machine et ce service, **il l'emporte sur l'état fédéré**, qui
   n'en sait rien (`GET /v1/ou`, `GET /v1/machines/{m}/services`, l'état
-  d'écho). Le `s-…` est le même des deux côtés : il est dérivé (piste A,
+  d'écho). La marque, et non la seule présence au vivier : une annonce
+  d'avant la confiance, dont la connexion n'est pas encore vue tombée, ne
+  l'emporte pas. Le `s-…` est le même des deux côtés : il est dérivé (piste A,
   0.37.0).
 - **Le retour** : la machine qui tient un bail en repli **sonde l'annuaire
   local toutes les trente secondes, sur une autre socket, sans lâcher son
@@ -572,7 +575,7 @@ renvoyer qu'à un annuaire dont la joignabilité est prouvée) sont écartées ;
 
 **L'activer pour le domaine de la maison, au déploiement.** Le domaine
 `air-dictator-house` (`d-4M7FFS0Q7WMYSYF1EZ032XDEVD`) est confié à
-`n-7MSV5RPCXBZH25PQM4ZPE5X87P`. Une fois les deux racines en 0.48.0, depuis un
+`n-7MSV5RPCXBZH25PQM4ZPE5X87P`. Une fois les deux racines en 0.52.0, depuis un
 appareil du compte propriétaire (c'est une décision du compte, sous
 biométrie) :
 

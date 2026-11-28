@@ -184,10 +184,10 @@ pub enum Ressource<'a> {
     /// bail, et le keepalive de QUIC suffit.
     Annonce,
     /// `/v1/annonce?fallback=roots` — **la même annonce, en repli aux
-    /// racines** (0.48.0, décision 113) : la machine dit que l'annuaire local
+    /// racines** (0.52.0, décision 113) : la machine dit que l'annuaire local
     /// vers lequel une racine l'a renvoyée ne lui répond pas. La racine la
     /// prend alors ici, **si le domaine le permet** (`roots_fallback`) ;
-    /// sinon, le `421` comme toujours. Une racine d'avant la 0.48.0 ne lit
+    /// sinon, le `421` comme toujours. Une racine d'avant la 0.52.0 ne lit
     /// pas la requête et rend le `421` : rien ne casse.
     AnnonceEnRepli,
     /// `/v1/poussees` — **le flux par lequel les verdicts arrivent.**

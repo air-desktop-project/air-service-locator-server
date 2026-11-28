@@ -212,7 +212,7 @@ impl Service<'_> {
     /// pour que `GET /v1/annuaires` le montre à l'écran de l'annuaire, et
     /// que le journal de la racine le dise quand cela change.
     ///
-    /// **Avec `adresses`** (0.48.0, décision 110), on rend aussi où joindre
+    /// **Avec `adresses`** (0.52.0, décision 110), on rend aussi où joindre
     /// chaque membre accepté — ses locateurs publiés, ou son adresse
     /// déclarée, comme le `421` (décision 57) : c'est ce qui permet à un
     /// membre réglé par `--peer <n-…>` de retrouver l'autre quand le préfixe

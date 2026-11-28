@@ -847,7 +847,7 @@ impl Service<'_> {
                 }
                 let qui = self.session.machine();
                 match qui.and_then(|qui| self.annonce_mal_adressee(qui)) {
-                    // **LE REPLI AUX RACINES** (0.48.0, décision 113) : la
+                    // **LE REPLI AUX RACINES** (0.52.0, décision 113) : la
                     // machine dit que l'annuaire local ne lui répond pas, et
                     // son domaine le permet — le bail se tient ici, le temps
                     // qu'il revienne. Sinon, le `421`, comme toujours.
@@ -862,8 +862,16 @@ impl Service<'_> {
                                  (roots_fallback, décision 113)"
                             ));
                         }
-                        self.annoncer()
-                            .map_or(Trouvaille::Rien, Trouvaille::Annoncee)
+                        let Some(corps) = self.annoncer() else {
+                            return Trouvaille::Rien;
+                        };
+                        // **LA MARQUE DU REPLI** : c'est elle, et non la seule
+                        // présence au vivier, qui fait lire ce bail ici.
+                        let mut tampons = asl_proto::cadrage::TamponsReponse::nouveaux();
+                        if let Ok(lue) = asl_proto::Reponse::decoder(&corps, &mut tampons) {
+                            self.vivier.marquer_en_repli(lue.service);
+                        }
+                        Trouvaille::Annoncee(corps)
                     }
                     Some(ailleurs) => Trouvaille::Ailleurs(ailleurs),
                     None => self
@@ -2594,7 +2602,7 @@ impl Service<'_> {
                 // vivier de cette racine le voit vivant, l'état fédéré n'en
                 // sait rien.
                 if confiee
-                    && self.vivier.annonce(quel).is_none()
+                    && !self.bail_vivant_ici(quel)
                     && let Some(lue) = self.etat_federe.lire(
                         machine,
                         enregistre.nom.octets(),
@@ -2712,6 +2720,13 @@ impl Service<'_> {
         })
     }
 
+    /// **Cette racine tient-elle ce service EN REPLI ?** C'est ce qui fait
+    /// l'emporter son vivier sur l'état fédéré (décision 113). Une annonce
+    /// d'avant la confiance, ou dont la connexion est tombée, n'en dit rien.
+    fn bail_vivant_ici(&self, service: Identifiant) -> bool {
+        self.vivier.en_repli(service, instant())
+    }
+
     /// Le domaine de cette machine permet-il le repli aux racines
     /// (`roots_fallback`, décision 113) ? Seulement s'il est confié à un
     /// annuaire local qui vaut.
@@ -2764,7 +2779,7 @@ impl Service<'_> {
             .service_par_nom(machine, asl_proto::NOM_ASL_ECHO)
             .ok()
             .flatten()
-            .is_some_and(|service| self.vivier.annonce(service).is_some());
+            .is_some_and(|service| self.bail_vivant_ici(service));
         if self.confiee_a_un_annuaire_local(machine) && !en_repli {
             let lue = self.etat_federe.lire(
                 machine,
@@ -3228,8 +3243,7 @@ impl Service<'_> {
             // **SAUF UN BAIL TENU ICI EN REPLI** (décision 113) : alors c'est
             // notre vivier qui le dit, comme pour toute machine.
             Some(service)
-                if self.confiee_a_un_annuaire_local(machine)
-                    && self.vivier.annonce(service).is_none() =>
+                if self.confiee_a_un_annuaire_local(machine) && !self.bail_vivant_ici(service) =>
             {
                 (
                     service,

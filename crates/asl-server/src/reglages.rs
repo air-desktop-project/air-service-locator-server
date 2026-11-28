@@ -277,7 +277,7 @@ pub struct Inscription {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReglagePair {
     /// Où elle écoute : `hôte:port`, un nom ou une adresse — une adresse
-    /// IPv6 entre crochets. **Ou son identité `n-…` seule** (0.48.0,
+    /// IPv6 entre crochets. **Ou son identité `n-…` seule** (0.52.0,
     /// décision 110) : un membre d'annuaire local demande alors aux racines
     /// où joindre l'autre, et aucune adresse ne vieillit dans la
     /// configuration quand le préfixe de la box change.

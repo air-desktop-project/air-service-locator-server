@@ -242,7 +242,7 @@ pub struct DomaineRendu<'a> {
     /// qu'on possède ; ce champ dit aux applications ce qu'il n'accepte pas —
     /// être confié à un annuaire local, être supprimé.
     pub sorte: Option<&'a str>,
-    /// **Le repli aux racines est permis** (0.48.0, décision 113) : rendu
+    /// **Le repli aux racines est permis** (0.52.0, décision 113) : rendu
     /// `"roots_fallback":"allowed"` après `heberge_par`, et absent sinon —
     /// une chaîne et non un booléen, pour la même raison que `sorte`.
     pub repli_aux_racines: bool,

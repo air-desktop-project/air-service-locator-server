@@ -432,12 +432,12 @@ pub const HEBERGEMENT_OCTETS: usize =
 /// propriétaire du domaine (décision 48) : c'est la lecture qui le dit, et un
 /// hébergement qui ne vaut plus se lit « racines » sans rien réécrire.
 ///
-/// **Le repli aux racines** (0.48.0, décision 113) est un réglage du même
+/// **Le repli aux racines** (0.52.0, décision 113) est un réglage du même
 /// geste : le propriétaire permet qu'une machine du domaine tienne son bail
 /// aux racines quand l'annuaire local ne lui répond pas. Il se range dans
 /// l'octet d'étiquette, sans un octet de plus : `0` les racines, `1`
 /// l'annuaire, **`3` l'annuaire et le repli** — `2`, un repli sans annuaire,
-/// n'a pas de sens et se refuse. Un hébergement d'avant la 0.48.0 se relit
+/// n'a pas de sens et se refuse. Un hébergement d'avant la 0.52.0 se relit
 /// donc tel quel, sans reprise ; une racine d'avant refuse le `3` — les
 /// racines se mettent à jour ensemble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

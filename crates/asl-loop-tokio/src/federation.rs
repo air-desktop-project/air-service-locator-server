@@ -759,14 +759,14 @@ pub struct Federateur {
     /// IPv4, ou la racine n'a pas d'adresse IPv4 connue.
     pub visite_ipv4: Option<std::net::SocketAddr>,
     /// **Où joindre le pair, quand `--peer` ne dit que son identité**
-    /// (0.48.0, décision 110) : le fédérateur le demande aux racines à chaque
+    /// (0.52.0, décision 110) : le fédérateur le demande aux racines à chaque
     /// tour de paire et le range ici, où le tireur le lit à chaque session.
     /// `None` : `--peer` dit une adresse, et l'on ne demande rien.
     pub adresses_du_pair: Option<Arc<AdressesDuPair>>,
 }
 
 /// Où joindre le pair d'un annuaire local réglé par `--peer <n-…>`
-/// (0.48.0, décision 110) — ce que les racines disent de lui, **relu à chaque
+/// (0.52.0, décision 110) — ce que les racines disent de lui, **relu à chaque
 /// tour de paire** : quand le préfixe de la box change, le pair republie son
 /// localisateur détecté (décision 64), les racines le rendent, et la session
 /// suivante du tireur va à la nouvelle adresse. Aucune configuration ne
@@ -1094,13 +1094,13 @@ impl Federateur {
     ) -> Result<(), Faute> {
         let adressee = self.adresses_du_pair.is_some();
         let reponse = self.declarer_la_paire(connexion, adressee).await?;
-        // **UNE RACINE D'AVANT LA 0.48.0 REFUSE LE DRAPEAU** (décision 110) :
+        // **UNE RACINE D'AVANT LA 0.52.0 REFUSE LE DRAPEAU** (décision 110) :
         // on le dit, et l'on redemande sans lui — la paire se juge encore,
         // mais l'adresse du pair ne viendra pas de cette racine-là.
         let reponse = if adressee && reponse.statut.value() == 400 {
             (self.journal)(format!(
                 "fédération vers {} : la racine ne sait pas dire où joindre le pair \
-                 (antérieure à la 0.48.0 ?) — --peer <n-…> attend une racine à jour",
+                 (antérieure à la 0.52.0 ?) — --peer <n-…> attend une racine à jour",
                 self.adresse
             ));
             self.declarer_la_paire(connexion, false).await?

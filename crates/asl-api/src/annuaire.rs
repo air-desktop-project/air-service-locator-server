@@ -225,7 +225,7 @@ impl DecisionDInscription {
 
 /// Le corps de `PUT /v1/domaines/{d}/hebergeur` : `{"annuaire": "n-…"}`.
 ///
-/// **Depuis 0.48.0 (décision 113)**, le propriétaire peut y ajouter
+/// **Depuis 0.52.0 (décision 113)**, le propriétaire peut y ajouter
 /// `"roots_fallback": true` : le **repli aux racines** — une machine du
 /// domaine tient alors son bail aux racines quand l'annuaire local ne lui
 /// répond pas. Absent, il vaut `false`, et le corps d'hier se lit comme hier.
@@ -798,11 +798,11 @@ impl EtatDeVoie {
 /// Le corps de `PUT /v1/federation/paire` : le pair qu'un membre a réglé,
 /// `{"pair":"n-…"}`, ou `{"pair":null}` sans `--peer`.
 ///
-/// **Depuis 0.48.0 (décision 110)**, un membre dont le `--peer` est une
+/// **Depuis 0.52.0 (décision 110)**, un membre dont le `--peer` est une
 /// identité seule demande aussi **où joindre** les membres de son annuaire :
 /// `{"pair":"n-…","adresses":true}`. Le drapeau n'est écrit que s'il est
 /// vrai : un membre réglé par adresse parle exactement comme hier, et une
-/// racine d'avant la 0.48.0 — dont le lecteur refuse une clé de plus — ne
+/// racine d'avant la 0.52.0 — dont le lecteur refuse une clé de plus — ne
 /// voit cette forme que d'un membre qui en a besoin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeclarationDePair {
@@ -974,7 +974,7 @@ pub const ADRESSES_DE_PAIRE_MAX: usize = MEMBRES_MAX * LOCATEURS_MAX;
 pub const PAIRE_ADRESSEE_CORPS_MAX: usize = 256 + ADRESSES_DE_PAIRE_MAX * (255 + 3 + 32);
 
 impl PaireRendue {
-    /// Encode la paire **avec où joindre ses membres** (0.48.0, décision 110) :
+    /// Encode la paire **avec où joindre ses membres** (0.52.0, décision 110) :
     ///
     /// ```jsonc
     /// {"annuaire":"n-…","membres":["n-…","n-…"],
@@ -1029,7 +1029,7 @@ impl PaireRendue {
 
     /// Décode une paire, **adressée ou non** (décision 110) : les adresses
     /// vont dans `places`, et l'on rend combien il y en a — zéro pour la
-    /// forme d'avant la 0.48.0.
+    /// forme d'avant la 0.52.0.
     ///
     /// # Erreurs
     ///
