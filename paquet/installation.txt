@@ -1,0 +1,98 @@
+asl-server — après l'installation
+=================================
+
+Ce paquet n'a AUCUN script de mainteneur (C22 de docs/contraintes.md) : rien
+ne s'exécute en root à son installation, et ce texte remplace ce que
+l'ancien `postinst` imprimait. Il pose le binaire, l'unité, le répertoire
+/etc/asl-server (0755 root:root, vide) et cette documentation.
+
+Le service n'est NI ACTIVÉ NI DÉMARRÉ : il lui manque deux choses qu'un
+paquet ne peut pas décider. Il tourne sous un utilisateur DYNAMIQUE
+(`DynamicUser=yes`, C21) : aucun compte n'est créé, et il ne tourne jamais
+en root.
+
+  1. La posture d'attestation — `required` refuse tous les enrôlements tant
+     que la vérification n'est pas écrite ; `optional` laisse n'importe qui
+     créer un compte. Choisissez, puis :
+
+         systemctl edit asl-server
+         # [Service]
+         # Environment=ASL_ATTESTATION=optional
+
+     Le modèle : /usr/share/doc/asl-server/attestation.conf.exemple
+
+     Pour vérifier l'attestation de clé des Android (facultatif, C19) :
+
+         /usr/share/doc/asl-server/android.conf.exemple
+         /usr/share/doc/asl-server/racines-android/google.pem
+
+     Pour que les autorisations réveillent les appareils (facultatif) :
+
+         /usr/share/doc/asl-server/poussee.conf.exemple
+
+     Pour mettre deux racines en réplication (facultatif) :
+
+         /usr/share/doc/asl-server/replication.conf.exemple
+
+     **Aucun fragment ne redonne `--identity-key`** : l'unité la passe déjà,
+     et l'annuaire refuse une redite au démarrage.
+
+  2. La clé d'identité de cet annuaire — il ne présente que le certificat
+     qu'elle signe (décision 58) ; le geste imprime le n-… qu'on en déduit :
+
+         k=$(mktemp -d)        # en utilisateur ORDINAIRE : asl-server refuse root (C8)
+         asl-server --new-identity-key "$k/identite.key"
+         sudo install -o root -g root -m 0600 "$k/identite.key" /etc/asl-server/identite.key
+         sudo install -o root -g root -m 0644 "$k/identite.key.pub" "$k/identite.key.crt" /etc/asl-server/
+         rm -rf "$k"
+
+     `asl-server` refuse de tourner en root, même pour frapper une clé : on la
+     frappe donc en utilisateur ordinaire, dans un répertoire temporaire à lui
+     (0700), puis root l'installe. La clé reste 0600 root:root : systemd la lit en root et la remet au
+     service par credential (`LoadCredential=identity-key:…`), dans un
+     répertoire que lui seul voit.
+
+  3. Le pare-feu, APRÈS l'avoir relu — il porte son propre filet de sécurité :
+
+         /usr/share/doc/asl-server/nftables-asl.conf
+
+     (ou asl-guardian, le gardien des ouvertures, docs/guardian.md)
+
+  4. Puis :
+
+         systemctl enable --now asl-server
+
+
+Ce que l'absence de scripts de mainteneur vous laisse faire
+-----------------------------------------------------------
+
+  — APRÈS UNE MISE À JOUR du paquet, systemd doit relire l'unité : aucun
+    déclencheur dpkg ne le fait pour /usr/lib/systemd/system sur Ubuntu 26.04.
+
+        systemctl daemon-reload
+        systemctl restart asl-server
+
+  — AVANT DE RETIRER le paquet, arrêtez le service : sans `prerm`, rien ne
+    l'arrête, et l'ancien binaire tournerait jusqu'au prochain démarrage.
+
+        systemctl disable --now asl-server
+        apt remove asl-server
+
+  — Les gestes d'administration (--forget, --register, --invite, …) se
+    lancent sous le même utilisateur dynamique, par systemd-run — voir le
+    README, « Les gestes d'administration ». Par exemple, service ARRÊTÉ
+    (l'entrepôt n'admet qu'un écrivain) :
+
+        systemctl stop asl-server
+        systemd-run --wait --pipe --collect \
+            -p DynamicUser=yes -p User=asl-server \
+            -p StateDirectory=asl-server -p StateDirectoryMode=0700 -p UMask=0077 \
+            -p LoadCredential=identity-key:/etc/asl-server/identite.key \
+            /usr/bin/asl-server --store /var/lib/asl-server/annuaire.redb \
+                --identity-key '${CREDENTIALS_DIRECTORY}/identity-key' \
+                --forget u-…
+        systemctl start asl-server
+
+Une machine qui porte encore le compte STATIQUE `asl-server` d'une version
+d'avant 0.51.0 : voir /usr/share/doc/asl-server/retrait.txt et le README,
+« Passer à DynamicUser ».

@@ -1,0 +1,29 @@
+asl-server — le retrait, le purge, et ce qui reste
+===================================================
+
+Ce paquet n'a AUCUN script de mainteneur (C22) ; ce texte remplace ce que
+l'ancien `postrm` imprimait.
+
+AVANT `apt remove` : arrêtez le service, rien d'autre ne le fera.
+
+    systemctl disable --now asl-server
+
+L'ANNUAIRE SURVIT AU PURGE, ET C'EST DÉLIBÉRÉ. `dpkg --purge` efface la
+configuration d'un paquet ; l'entrepôt n'en est pas : il porte des comptes,
+des machines, et les autorisations que des humains se sont accordées. Les
+effacer déposséderait des gens de leur compte sur une commande dont ce n'est
+pas l'objet. La clé privée non plus : elle a été posée par l'exploitant.
+
+Restent donc, après un purge :
+
+    /var/lib/private/asl-server   l'entrepôt (et /var/lib/asl-server, son lien)
+    /etc/asl-server               la clé d'identité et les clés publiques
+
+Pour les effacer vous-même, en sachant ce que vous effacez :
+
+    rm -rf /var/lib/private/asl-server /var/lib/asl-server /etc/asl-server
+
+Une machine migrée depuis une version d'avant 0.51.0 peut porter encore le
+compte statique `asl-server` ; s'il existe toujours :
+
+    deluser --system asl-server

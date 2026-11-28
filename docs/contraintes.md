@@ -27,8 +27,8 @@ encore ».
 | C18 | Le journal expire à 90 jours, et n'ouvre aucun canal temporel | `asl-store` : l'expiration par intervalle et trois essais ; la temporisation reste **à écrire** |
 | C19 | Aucun tiers n'est appelé, et l'attestation est un choix de l'exploitant | Revue ; les racines d'attestation sont des fichiers (`--android-roots`) |
 | C20 | ASL fonctionne sans DNS | Revue ; les essais joignent par adresse et clé |
-| C21 | Un service système se justifie par écrit, et tourne non root : `DynamicUser=yes` (ou un compte dédié justifié) et les seules capacités nécessaires ; root est une exception écrite | `check-paquet-guardian.sh` (client) : `DynamicUser`, capacité ambiante = ensemble borné ; `check-paquet.sh` (serveur) : `User=asl-server`, aucune capacité |
-| C22 | Rien ne s'exécute en script shell chez l'exploitant : des binaires ; un script de mainteneur imposé par dpkg est une ligne `exec` vers le binaire | `check-paquet-guardian.sh` (client) : le `prerm` à la lettre, les `Exec*=` des unités ; `check-paquet.sh` (client) : aucun script ; **le paquet serveur est en écart**, à convertir |
+| C21 | Un service système se justifie par écrit, et tourne non root : `DynamicUser=yes` (ou un compte dédié justifié) et les seules capacités nécessaires ; root est une exception écrite | `check-paquet-guardian.sh` (client) : `DynamicUser`, capacité ambiante = ensemble borné ; `check-paquet.sh` (serveur) : `DynamicUser=yes`, aucun `User=`, la clé par credential, aucune capacité |
+| C22 | Rien ne s'exécute en script shell chez l'exploitant : des binaires ; un script de mainteneur imposé par dpkg est une ligne `exec` vers le binaire | `check-paquet-guardian.sh` (client) : le `prerm` à la lettre, les `Exec*=` des unités ; `check-paquet.sh` (client et serveur) : aucun script |
 
 ---
 
@@ -956,8 +956,9 @@ propagées par ce service. »
   `DynamicUser=yes`, qui n'en crée aucun et ne demande donc aucun `postinst` —
   et **les seules capacités nécessaires**, en `AmbientCapabilities=`, bornées
   par `CapabilityBoundingSet=` à ces mêmes capacités. `asl-guardian` :
-  `DynamicUser=yes`, `CAP_NET_ADMIN` seule. `asl-server` : `User=asl-server`,
-  aucune capacité.
+  `DynamicUser=yes`, `CAP_NET_ADMIN` seule. `asl-server` : `DynamicUser=yes`
+  depuis 0.51.0 (le compte statique et son `postinst` ont disparu), la clé
+  d'identité par credential (`LoadCredential=`), aucune capacité.
 - **Root est une exception écrite et justifiée, jamais un automatisme.** La
   seule aujourd'hui : `asl-guardian --install-hook` (et ce qui le défait),
   un geste de l'exploitant, une fois, parce qu'il écrit deux fichiers d'ufw
@@ -969,8 +970,11 @@ propagées par ce service. »
 **Contrôle** : `check-paquet-guardian.sh` (dépôt client) lit les deux unités du
 gardien — `DynamicUser=yes`, ni `User=root` ni `User=0`, `AmbientCapabilities=`
 et `CapabilityBoundingSet=` égales à `CAP_NET_ADMIN` ; `check-paquet.sh` (ici)
-exige `User=asl-server`. Une unité nouvelle entre dans l'un de ces contrôles,
-ou n'entre pas dans un paquet.
+exige `DynamicUser=yes`, refuse toute ligne `User=`/`Group=`, et vérifie que
+la clé arrive par `LoadCredential=`. Une unité nouvelle entre dans l'un de ces
+contrôles, ou n'entre pas dans un paquet. La migration d'une machine qui porte
+encore le compte statique est dans le README du dépôt (« Passer à
+DynamicUser »).
 
 ## C22 — Rien ne s'exécute en script shell chez l'exploitant : des binaires
 
@@ -1018,9 +1022,11 @@ promettons rien de plus que ce qui est écrit ici.
 exactement `paquet/prerm`, deux lignes, la seconde un `exec` vers
 `/usr/sbin/asl-guardian`, aucun autre script ; les `Exec*=` des unités ne
 lancent que `/usr/sbin/asl-guardian`. `check-paquet.sh` (dépôt client) : le
-paquet `asl` n'a aucun script. **Écart connu, à corriger** : le paquet
-d'`asl-server` porte un `postinst`, un `prerm` et un `postrm` en shell (le
-compte `asl-server`, `/var/lib/asl-server`, le purge). Ils doivent devenir
-des `exec` vers `asl-server` — ou disparaître avec `DynamicUser=yes` et
-`StateDirectory=` (C21) — et `check-paquet.sh` ici les vérifier à la lettre.
-**Contrôle à écrire.**
+paquet `asl` n'a aucun script. ~~Écart connu~~ **Résolu en 0.51.0** : le
+paquet d'`asl-server` n'a plus aucun script de mainteneur — le compte est
+dynamique, la clé arrive par credential, et ce que les scripts imprimaient est
+dans `/usr/share/doc/asl-server/installation.txt` et `retrait.txt`.
+`check-paquet.sh` (ici) refuse tout script, et vérifie que ces textes nomment
+ce qu'ils promettent. Ce qu'ils faisaient revient à l'exploitant, et le README
+le dit : `systemctl daemon-reload` après une mise à jour, `systemctl disable
+--now asl-server` avant un retrait.

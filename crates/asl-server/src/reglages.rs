@@ -360,6 +360,20 @@ pub enum Faute {
     /// Pas de `--identity-key` : l'annuaire n'aurait aucun certificat à
     /// présenter (décision 58, fin de la transition).
     SansIdentite,
+    /// `--identity-key` donné deux fois.
+    ///
+    /// **REFUSÉ, ET NON « LA DERNIÈRE L'EMPORTE »** (2026-11-28). L'unité
+    /// passe la clé par systemd (`LoadCredential=`, C21) ; un fragment d'avant
+    /// qui la redonne avec `/etc/asl-server/identite.key` l'emporterait en
+    /// silence — et sous `DynamicUser=yes` ce fichier, `0600 root`, ne se lit
+    /// plus. Le dire au démarrage vaut mieux qu'un annuaire qui lit l'une en
+    /// croyant lire l'autre.
+    IdentiteRedite {
+        /// La première valeur lue.
+        premiere: String,
+        /// La seconde.
+        seconde: String,
+    },
     /// `--forget` a reçu autre chose qu'un identifiant de compte `u-…`.
     CompteInvalide(String),
     /// `--federation <locateur>=<…>` dont l'identité n'est pas un `n-…`.
@@ -448,6 +462,13 @@ impl core::fmt::Display for Faute {
             Self::PairInvalide(quoi) => write!(
                 sortie,
                 "--peer attend `hôte:port` (une adresse IPv6 entre crochets), et non « {quoi} »"
+            ),
+            Self::IdentiteRedite { premiere, seconde } => write!(
+                sortie,
+                "--identity-key est donné deux fois (« {premiere} », puis « {seconde} ») : \
+                 l'unité systemd la passe déjà (LoadCredential=identity-key:…) — retirez \
+                 --identity-key du fragment qui la redonne (souvent ASL_REPLICATION, sous \
+                 /etc/systemd/system/asl-server.service.d/), puis systemctl daemon-reload"
             ),
             Self::SansIdentite => sortie.write_str(
                 "il manque --identity-key : un annuaire ne présente que son certificat \
@@ -719,7 +740,15 @@ impl Reglages {
                 "--android-roots" => android_racines.push(PathBuf::from(valeur()?.as_ref())),
                 "--android-app" => android_paquet = Some(valeur()?.as_ref().to_owned()),
                 "--android-signer" => android_signataires.push(empreinte(valeur()?.as_ref())?),
-                "--identity-key" => identite = Some(PathBuf::from(valeur()?.as_ref())),
+                "--identity-key" => {
+                    let seconde = PathBuf::from(valeur()?.as_ref());
+                    if let Some(premiere) = identite.replace(seconde.clone()) {
+                        return Err(Faute::IdentiteRedite {
+                            premiere: premiere.display().to_string(),
+                            seconde: seconde.display().to_string(),
+                        });
+                    }
+                }
                 "--orphans" => orphelins_jours = nombre(drapeau, valeur()?.as_ref())?,
                 "--peer" => pair_adresse = Some(adresse_de_pair(valeur()?.as_ref())?),
                 "--peer-key" => pair_cle = Some(PathBuf::from(valeur()?.as_ref())),
@@ -1698,10 +1727,25 @@ mod tests {
         let lus = Reglages::depuis(minimum()).expect("le minimum suffit");
         assert_eq!(lus.identite, std::path::PathBuf::from("/id"));
         assert_eq!(lus.pair, None);
-        // **LA DERNIÈRE L'EMPORTE** : l'unité systemd pose la clé en ligne
-        // fixe, et un `$ASL_REPLICATION` d'avant 0.34.0 la redonne.
-        let redite = Reglages::depuis(avec(&["--identity-key", "/autre"])).expect("redite");
-        assert_eq!(redite.identite, std::path::PathBuf::from("/autre"));
+        // **UNE REDITE EST REFUSÉE** (2026-11-28) : l'unité passe la clé par
+        // systemd, et un fragment d'avant qui la redonne ne doit pas
+        // l'emporter en silence.
+        let redite = Reglages::depuis(avec(&["--identity-key", "/autre"]));
+        assert_eq!(
+            redite.err(),
+            Some(Faute::IdentiteRedite {
+                premiere: "/id".to_owned(),
+                seconde: "/autre".to_owned()
+            })
+        );
+        assert!(
+            Faute::IdentiteRedite {
+                premiere: "/a".to_owned(),
+                seconde: "/b".to_owned()
+            }
+            .to_string()
+            .contains("retirez --identity-key du fragment")
+        );
     }
 
     #[test]

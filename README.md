@@ -302,15 +302,23 @@ d'avant lit sans peine ce que le nouveau écrit, et un client qui ne lit pas
 Les bancs — `nitrogen` et `argon` — tournent en 0.4.x avec des bases sans
 estampille. La réplication les reprend sans rien perdre ; voici l'ordre exact.
 
-1. **Chaque banc a son identité** — l'unité la lit en
-   `/etc/asl-server/identite.key`, et le service ne démarre pas sans elle.
-   La clé est lue par le service, qui tourne sous `asl-server` ; la frapper
-   en `root` puis oublier de la lui donner à lire est la faute la plus facile.
+1. **Chaque banc a son identité** — l'unité la passe au service par
+   credential depuis `/etc/asl-server/identite.key` (`LoadCredential=`,
+   depuis 0.51.0), et le service ne démarre pas sans elle. La clé reste
+   `0600 root:root` : systemd la lit en root et la remet au seul service.
 
    ```sh
-   sudo asl-server --new-identity-key /etc/asl-server/identite.key
-   sudo chown root:asl-server /etc/asl-server/identite.key* && sudo chmod 0640 /etc/asl-server/identite.key
+   k=$(mktemp -d)        # en utilisateur ORDINAIRE : asl-server refuse root (C8)
+   asl-server --new-identity-key "$k/identite.key"
+   sudo install -o root -g root -m 0600 "$k/identite.key" /etc/asl-server/identite.key
+   sudo install -o root -g root -m 0644 "$k/identite.key.pub" "$k/identite.key.crt" /etc/asl-server/
+   rm -rf "$k"
    ```
+
+   **`asl-server` refuse de tourner en root**, même pour frapper une clé : on
+   la frappe en utilisateur ordinaire, dans un répertoire temporaire à lui
+   (`mktemp -d`, 0700), et root l'installe. (L'ancienne forme, `sudo
+   asl-server --new-identity-key …`, échoue sur ce refus.)
 
    Le binaire imprime la clé publique (`identite.key.pub`) et l'identifiant
    `n-…` qu'elle donne. **C'est ce `.pub` qu'on porte chez l'autre banc.**
@@ -328,6 +336,8 @@ estampille. La réplication les reprend sans rien perdre ; voici l'ordre exact.
    systemctl edit asl-server
    # [Service]
    # Environment="ASL_REPLICATION=--peer [2001:db8::2]:6630 --peer-key /etc/asl-server/pair.pub"
+   # — et JAMAIS --identity-key ici : l'unité la passe déjà, et l'annuaire
+   #   refuse une redite au démarrage (0.51.0), en nommant le fragment.
    ```
 
    Le modèle est expédié sous
@@ -474,8 +484,8 @@ choses qu'un paquet ne peut pas décider :
    `systemctl edit asl-server`, et le modèle est expédié sous
    `/usr/share/doc/asl-server/attestation.conf.exemple`.
 2. **La clé d'identité**, en `/etc/asl-server/identite.key` — l'annuaire ne
-   présente que le certificat qu'elle signe (décision 58). Le `postinst` dit
-   comment la frapper.
+   présente que le certificat qu'elle signe (décision 58).
+   `/usr/share/doc/asl-server/installation.txt` dit comment la frapper.
 
 Et une troisième, **facultative** : les racines d'attestation Android. Le paquet
 expédie celle de Google sous `/usr/share/doc/asl-server/racines-android/google.pem`
@@ -951,9 +961,10 @@ sur le silence : un téléphone dans un tiroir est un appareil vivant (C6).
   simulateur remis à zéro, une app qui a écrit sa clé au mauvais endroit —,
   que la règle des orphelins n'attrape pas. Ce n'est pas un outil de
   modération. Il s'exécute **service arrêté** (`systemctl stop asl-server` ;
-  il refuse en le disant si le daemon tient l'entrepôt) et **en tant que
-  `asl-server`** (`sudo -u asl-server …` : il refuse root, et le fichier est à
-  ce compte). Il écrit l'opération au journal d'opérations : **sur UN banc
+  il refuse en le disant si le daemon tient l'entrepôt) et **sous le même
+  utilisateur dynamique que le service**, par `systemd-run` — il refuse root,
+  et l'entrepôt est à cet utilisateur (« Les gestes d'administration »,
+  plus bas). Il écrit l'opération au journal d'opérations : **sur UN banc
   suffit**, la réplication porte l'autre. Sans `--identity-key`, l'opération
   est estampillée sous seize zéros et le daemon la fera passer sous son
   identité au démarrage suivant — donnez la clé, c'est plus net.
@@ -998,10 +1009,109 @@ porte sa propre marche à suivre, **filet de sécurité compris** — un retour 
 arrière armé avant le chargement, qu'on n'annule qu'une fois une NOUVELLE session
 `ssh` passée. L'ancienne survit par `ct state established` et ne prouve rien.
 
-**`dpkg --purge` n'efface ni l'annuaire ni la clé.** `/var/lib/asl-server` porte
-les comptes, les machines et les autorisations que des humains se sont
-accordées ; `/etc/asl-server` porte un secret. Le `postrm` dit ce qu'il laisse en
-place et comment l'effacer soi-même, plutôt que de le faire à votre place.
+**`dpkg --purge` n'efface ni l'annuaire ni la clé.** L'entrepôt
+(`/var/lib/private/asl-server`, lié depuis `/var/lib/asl-server`) porte les
+comptes, les machines et les autorisations que des humains se sont accordées ;
+`/etc/asl-server` porte un secret. Ni l'un ni l'autre n'appartient au paquet, et
+`/usr/share/doc/asl-server/retrait.txt` dit comment les effacer soi-même.
+
+### Sans script de mainteneur (0.51.0) — ce qui revient à l'exploitant
+
+Depuis 0.51.0, **le paquet n'a aucun script de mainteneur** (C22) et **le
+service tourne sous `DynamicUser=yes`** (C21) : plus de compte `asl-server` à
+créer, la clé par credential, `/etc/asl-server` en `0755 root:root`. Deux
+gestes que les scripts faisaient reviennent donc à l'exploitant, et
+`installation.txt` les redit :
+
+```sh
+# après une MISE À JOUR du paquet — aucun déclencheur dpkg ne relit
+# /usr/lib/systemd/system sur Ubuntu 26.04
+sudo systemctl daemon-reload && sudo systemctl restart asl-server
+
+# AVANT un RETRAIT — sans prerm, rien n'arrête l'ancien binaire
+sudo systemctl disable --now asl-server && sudo apt remove asl-server
+```
+
+### Les gestes d'administration, sous l'utilisateur dynamique
+
+`--forget`, `--register`, `--registration-status`, `--invite`, … se lançaient en
+`sudo -u asl-server …` ; sans compte statique, c'est `systemd-run` qui donne au
+geste **le même utilisateur dynamique, le même entrepôt et la même clé** que le
+service. Un geste qui ouvre l'entrepôt (`--forget`) se fait **service arrêté** :
+l'entrepôt n'admet qu'un écrivain.
+
+```sh
+sudo systemctl stop asl-server
+sudo systemd-run --wait --pipe --collect \
+    -p DynamicUser=yes -p User=asl-server \
+    -p StateDirectory=asl-server -p StateDirectoryMode=0700 -p UMask=0077 \
+    -p LoadCredential=identity-key:/etc/asl-server/identite.key \
+    /usr/bin/asl-server --store /var/lib/asl-server/annuaire.redb \
+        --identity-key '${CREDENTIALS_DIRECTORY}/identity-key' \
+        --forget u-…
+sudo systemctl start asl-server
+```
+
+`User=asl-server` donne à l'utilisateur dynamique le nom du service, donc son
+uid et son entrepôt ; `StateDirectoryMode=` et `UMask=` sont ceux de l'unité ;
+les apostrophes laissent `${CREDENTIALS_DIRECTORY}` à systemd, qui le remplace
+au lancement. **Vérifié sur carbon le 2026-11-28** (systemd 259) : service en
+marche, le geste est refusé en le disant (« l'entrepôt est tenu par un autre
+processus ») ; service arrêté, il ouvre l'entrepôt et répond.
+
+Sur un entrepôt **neuf**, systemd 258 et suivants montent l'état d'un service
+`DynamicUser` avec une correspondance d'uid : sur le disque, les fichiers
+apparaissent en `65534` (`nobody`), et le service y lit et écrit sous son uid
+du jour. Ce n'est pas un défaut. Un entrepôt **migré** (ci-dessous) est, lui,
+rendu à l'uid dynamique.
+
+### Passer à DynamicUser — migrer une machine d'avant 0.51.0
+
+Une machine installée avant 0.51.0 porte le compte **statique** `asl-server`
+(créé par l'ancien `postinst`), une clé en `0640 root:asl-server`, et parfois un
+fragment qui redonne `--identity-key`. Avec `DynamicUser=yes` et le même nom,
+systemd **réutiliserait le compte statique** : il faut donc le retirer.
+Service ARRÊTÉ, dans cet ordre :
+
+```sh
+sudo systemctl stop asl-server
+# 1. le fragment : retirer « --identity-key /etc/asl-server/identite.key » de
+#    ASL_REPLICATION (ou de tout autre) — l'annuaire refuserait la redite
+sudo systemctl edit asl-server            # ou l'éditeur sur le fichier du drop-in
+grep -r -- --identity-key /etc/systemd/system/asl-server.service.d/   # → rien
+# 2. la clé, à root seul — systemd la passe désormais par credential
+sudo chown root:root /etc/asl-server /etc/asl-server/identite.key
+sudo chmod 0755 /etc/asl-server && sudo chmod 0600 /etc/asl-server/identite.key
+# 3. le compte statique — deluser retire aussi son groupe, vide
+sudo deluser --system asl-server
+getent passwd asl-server; getent group asl-server   # → rien
+# 4. le nouveau paquet, puis systemd relit l'unité
+sudo apt install ./asl-server_<version>_<architecture>.deb
+sudo systemctl daemon-reload
+sudo systemctl start asl-server
+```
+
+Au démarrage, **systemd déplace `/var/lib/asl-server` vers
+`/var/lib/private/asl-server`**, laisse un lien à sa place, et rend le tout —
+sauvegardes `annuaire.redb.avant-*` comprises, qui appartenaient à root — à
+l'uid dynamique du jour. L'entrepôt est le même ; rien n'est repris. Vérifiez :
+
+```sh
+systemctl show -p User,DynamicUser asl-server     # DynamicUser=yes
+ps -o user=,uid= -C asl-server                     # asl-server, un uid ≥ 61184
+ls -la /var/lib/asl-server /var/lib/private/asl-server
+journalctl -u asl-server -n 20
+```
+
+**Retour en arrière** : réinstaller l'ancien paquet recrée le compte statique
+(son `postinst`), et `/var/lib/private/asl-server` se recopie à
+`/var/lib/asl-server` à la main, service arrêté, avec `chown -R
+asl-server:asl-server`. La migration n'a été jouée que sur carbon (une machine
+de développement), jamais sur speedy, helium ni les racines : 0.45.2 sous le
+compte statique, clé en `0640 root:asl-server`, un fragment qui redonnait
+`--identity-key`, une sauvegarde `annuaire.redb.avant-*` à root ; après la
+procédure, la même identité `n-…`, le même entrepôt, tout à l'uid dynamique.
+Un fragment oublié à l'étape 1 fait refuser le démarrage, en le nommant.
 
 `scripts/check-paquet.sh` est la barrière qui juge tout cela — y compris que le
 paquet ne choisisse pas la posture, et que le `purge` ne dépossède personne.
