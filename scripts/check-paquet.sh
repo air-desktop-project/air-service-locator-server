@@ -5,9 +5,9 @@
 # ── POURQUOI CE CONTRÔLE EXISTE ─────────────────────────────────────────────
 #
 # Un paquet s'installe sur la machine de quelqu'un d'autre, avec les privilèges
-# du superutilisateur, et ses scripts de mainteneur tournent SANS que personne
-# les relise. C'est la seule chose de ce dépôt dont un défaut s'exécute en root
-# chez un inconnu.
+# du superutilisateur. **Depuis 0.51.0, celui-ci n'a AUCUN script de mainteneur**
+# (C22) : rien de ce paquet ne s'exécute en root chez un inconnu, et ce contrôle
+# le tient. Le service tourne sous un utilisateur dynamique (C21).
 #
 # Et ce paquet-ci porte deux promesses qu'aucun essai Rust ne peut tenir : que le
 # `purge` ne déposséde personne de son compte, et que le service ne démarre pas
@@ -146,11 +146,19 @@ grep -q '^CapabilityBoundingSet=$' paquet/asl-server.service \
     || rate "l'unité n'écarte pas toutes les capacités"
 grep -q '^NoNewPrivileges=yes$' paquet/asl-server.service \
     || rate "l'unité ne pose pas NoNewPrivileges"
-grep -q '^User=asl-server$' paquet/asl-server.service \
-    || rate "l'unité ne dit pas sous quel compte tourner"
+# **C21 : NON ROOT, SANS COMPTE À CRÉER.** Un utilisateur dynamique ; aucune
+# ligne `User=`/`Group=` qui le remplacerait par un compte statique — ou par
+# root.
+grep -q '^DynamicUser=yes$' paquet/asl-server.service \
+    || rate "l'unité ne tourne pas sous un utilisateur dynamique (C21)"
+grep -qE '^(User|Group)=' paquet/asl-server.service \
+    && rate "l'unité nomme un compte : sous DynamicUser, c'est systemd qui l'alloue (C21)"
+# **LA CLÉ PAR CREDENTIAL** : le fichier de l'exploitant reste 0600 root.
+grep -qx 'LoadCredential=identity-key:/etc/asl-server/identite.key' paquet/asl-server.service \
+    || rate "l'unité ne passe pas la clé d'identité par credential"
 grep -q '^RestrictAddressFamilies=AF_INET AF_INET6$' paquet/asl-server.service \
     || rate "l'unité n'enferme pas les familles d'adresses"
-conclure "aucune capacité, aucun privilège à regagner, deux familles d'adresses"
+conclure "utilisateur dynamique, clé par credential, aucune capacité, deux familles d'adresses"
 
 titre "6. LA POSTURE D'ATTESTATION N'EST PAS CHOISIE PAR LE PAQUET"
 commencer
@@ -190,8 +198,13 @@ grep -q '^Environment="ASL_REPLICATION=--peer .*"$' scripts/paquet.sh \
     || rate "le gabarit du drop-in de réplication ne cite pas l'affectation en entier"
 # **L'IDENTITÉ EST UNE LIGNE FIXE, ET LA CHAÎNE D'HIER A DISPARU** (0.34.0,
 # décision 58) : sans `--identity-key`, l'annuaire n'a rien à présenter.
-grep -q -- '--identity-key /etc/asl-server/identite.key' "$essai/unite-nue" \
-    || rate "l'unité ne lit pas la clé d'identité, sans laquelle rien ne démarre"
+grep -q -- '--identity-key %d/identity-key' "$essai/unite-nue" \
+    || rate "l'unité ne lit pas la clé d'identité (par credential), sans laquelle rien ne démarre"
+# **AUCUN FRAGMENT D'EXEMPLE NE REDONNE `--identity-key`** : l'annuaire refuse
+# une redite au démarrage, et le fichier n'est plus lisible par le service.
+awk "/<<'EXEMPLE'/{d=1;next} /^EXEMPLE\$/{d=0} d" scripts/paquet.sh | grep -v '^#' \
+    | grep -q -- '--identity-key' \
+    && rate "un fragment d'exemple redonne --identity-key — l'annuaire le refuserait"
 grep -qE -- '\$ASL_TLS|--certificate|--peer-ca' "$essai/unite-nue" \
     && rate "l'unité passe encore un réglage de la forme d'hier"
 
@@ -253,45 +266,46 @@ grep -q './etc/systemd/system/asl-server.service.d/' "$essai/contenu" \
     && rate "un fragment posé sous /etc serait CHARGÉ"
 conclure "la posture reste à décider, et le modèle est dans la documentation"
 
-titre "7. les scripts de mainteneur sont du shell valide"
+titre "7. AUCUN script de mainteneur (C22)"
 commencer
+# **RIEN NE S'EXÉCUTE EN ROOT À L'INSTALLATION.** Le compte est dynamique (plus
+# d'`adduser`), la clé arrive par credential (plus de `chown`), et ce que les
+# scripts imprimaient est dans la documentation. Un script qui réapparaîtrait
+# ici serait du code que personne n'a demandé.
 install -d "$essai/CONTROLE"
 dpkg-deb --control "$paquet" "$essai/CONTROLE"
-for script in postinst prerm postrm; do
-    [ -x "$essai/CONTROLE/$script" ] || rate "$script n'est pas exécutable"
-    sh -n "$essai/CONTROLE/$script" || rate "$script n'est pas du shell valide"
+for script in preinst postinst prerm postrm config triggers; do
+    [ -e "$essai/CONTROLE/$script" ] \
+        && rate "le paquet porte un \`$script\` — C22 : aucun, ou un exec vers le binaire"
 done
-conclure "postinst, prerm, postrm"
+grep -q 'adduser\|useradd' scripts/paquet.sh \
+    && rate "paquet.sh crée encore un compte — l'unité est sous DynamicUser (C21)"
+conclure "control seul"
 
 titre "8. LE PURGE NE DÉPOSSÈDE PERSONNE"
 commencer
-# **C'EST LE CONTRÔLE QUI COMPTE LE PLUS.** `/var/lib/asl-server` porte des
-# comptes, des machines et des autorisations que des humains se sont accordées ;
-# `/etc/asl-server` porte une clé privée. Un `postrm` qui les effacerait le
-# ferait en root, sans que personne l'ait relu.
-#
-# On dénude les here-documents : le `postrm` CITE la commande d'effacement dans
-# ce qu'il imprime, et cette citation-là est justement ce qu'on veut — dire au
-# lieu de faire.
-denuder "$essai/CONTROLE/postrm" > "$essai/postrm-nu"
-for interdit in 'rm -rf' 'rm -r' 'deluser' 'userdel' 'shred'; do
-    grep -qF "$interdit" "$essai/postrm-nu" \
-        && rate "le \`postrm\` EXÉCUTE « $interdit » — il doit le dire, pas le faire"
-done
-grep -q '/var/lib/asl-server' "$essai/CONTROLE/postrm" \
-    || rate "le \`postrm\` ne dit rien de ce qu'il laisse en place"
-conclure "l'annuaire et la clé survivent au purge, et le postrm le DIT"
+# **C'EST LE CONTRÔLE QUI COMPTE LE PLUS.** L'entrepôt porte des comptes, des
+# machines et des autorisations ; la clé, un secret. Sans `postrm`, rien ne les
+# efface — encore faut-il que le paquet ne les POSSÈDE pas : `dpkg --purge`
+# efface ce qui est à lui.
+grep -qE ' \./var/' "$essai/contenu" \
+    && rate "le paquet pose quelque chose sous /var — un purge l'effacerait"
+grep -qE ' \./etc/asl-server/.' "$essai/contenu" \
+    && rate "le paquet pose un fichier sous /etc/asl-server — un purge l'effacerait, et ce serait une clé choisie par le paquet"
+grep -q '/var/lib/private/asl-server' paquet/retrait.txt \
+    || rate "retrait.txt ne dit pas ce qui survit au purge"
+conclure "l'entrepôt et la clé n'appartiennent pas au paquet, et retrait.txt le DIT"
 
 titre "9. le paquet n'active ni ne démarre le service"
 commencer
-# Il lui manque exprès la posture et le certificat : l'activer ferait échouer le
-# service à chaque démarrage de la machine, et apprendrait à l'exploitant que
-# cet échec est normal.
-denuder "$essai/CONTROLE/postinst" > "$essai/postinst-nu"
-grep -qE 'systemctl +(enable|start|restart)' "$essai/postinst-nu" \
-    && rate "le \`postinst\` active ou démarre le service"
-grep -q 'systemctl daemon-reload' "$essai/postinst-nu" \
-    || rate "le \`postinst\` ne recharge pas systemd après avoir posé l'unité"
+# Il lui manque exprès la posture et la clé : l'activer ferait échouer le service
+# à chaque démarrage, et apprendrait à l'exploitant que cet échec est normal.
+# Sans script, il ne pourrait le faire qu'en posant un lien `.wants/`.
+grep -q '\.wants/' "$essai/contenu" \
+    && rate "un lien .wants/ — le paquet activerait le service"
+# /etc/asl-server : 0755 root:root (la clé n'est plus lue par un groupe).
+grep -qE '^drwxr-xr-x root/root .* \./etc/asl-server/$' "$essai/contenu" \
+    || rate "/etc/asl-server n'est pas 0755 root:root"
 conclure "installé, ni activé ni démarré"
 
 titre "10. ce qu'on déballe s'exécute, et connaît les options de la SOURCE"
@@ -315,85 +329,36 @@ for drapeau in $(grep -oE '"--[a-z]+" =>' crates/asl-server/src/reglages.rs \
 done
 conclure "il part, et son aide dit tout ce que la source lit"
 
-titre "11. la marche à suivre imprimée existe vraiment"
+titre "11. la marche à suivre écrite existe vraiment"
 commencer
-# CE QU'UN SCRIPT IMPRIME EST CE QUE L'EXPLOITANT RECOPIE.
+# CE QUE LA DOCUMENTATION NOMME EST CE QUE L'EXPLOITANT RECOPIE.
+for fichier in installation.txt retrait.txt; do
+    cmp -s "paquet/$fichier" "$essai/deballe/usr/share/doc/asl-server/$fichier" \
+        || rate "$fichier n'est pas expédié tel quel dans /usr/share/doc/asl-server"
+done
 for chemin in /usr/share/doc/asl-server/attestation.conf.exemple \
         /usr/share/doc/asl-server/android.conf.exemple \
         /usr/share/doc/asl-server/poussee.conf.exemple \
+        /usr/share/doc/asl-server/replication.conf.exemple \
+        /usr/share/doc/asl-server/nftables-asl.conf \
         /usr/share/doc/asl-server/racines-android/google.pem; do
-    grep -qF "$chemin" "$essai/CONTROLE/postinst" \
-        || rate "le \`postinst\` ne nomme pas $chemin"
+    grep -qF "$chemin" paquet/installation.txt \
+        || rate "installation.txt ne nomme pas $chemin"
     [ -f "$essai/deballe$chemin" ] || rate "$chemin est nommé mais n'est pas expédié"
 done
-# La clé d'identité que le postinst fait frapper est celle que l'unité lit.
-for chemin in /etc/asl-server/identite.key; do
-    grep -qF "$chemin" "$essai/CONTROLE/postinst" \
-        || rate "le \`postinst\` ne nomme pas $chemin"
-    grep -qF "$chemin" paquet/asl-server.service \
-        || rate "l'unité ne lit pas $chemin, que le postinst annonce"
-done
-conclure "chaque chemin imprimé est un chemin qui existe"
-
-titre "12. le postinst S'EXÉCUTE, sous des doublures"
-commencer
-# **`sh -n` DIT QUE LA GRAMMAIRE EST BONNE, PAS QUE LE SCRIPT MARCHE.** On le
-# lance donc pour de vrai, mais chaque commande qui TOUCHE au système est
-# remplacée par une doublure qui note son passage.
-doublures="$essai/doublures"
-install -d -m 0755 "$doublures"
-for commande in adduser chown chmod systemctl; do
-    cat > "$doublures/$commande" <<DOUBLURE
-#!/bin/sh
-echo "$commande \$*" >> "$essai/journal-doublures"
-exit 0
-DOUBLURE
-    chmod 0755 "$doublures/$commande"
-done
-# `getent passwd asl-server` doit dire QUE LE COMPTE N'EXISTE PAS, sans quoi la
-# branche qui le crée ne serait jamais parcourue.
-cat > "$doublures/getent" <<DOUBLURE
-#!/bin/sh
-echo "getent \$*" >> "$essai/journal-doublures"
-exit 2
-DOUBLURE
-chmod 0755 "$doublures/getent"
-
-: > "$essai/journal-doublures"
-if ! PATH="$doublures:$PATH" sh "$essai/CONTROLE/postinst" configure \
-        > "$essai/dit-installation" 2>&1; then
-    rate "le \`postinst\` échoue à l'installation :
-$(cat "$essai/dit-installation")"
-fi
-for attendu in "adduser --system" "chown root:asl-server /etc/asl-server" \
-               "chmod 0750 /etc/asl-server" "systemctl daemon-reload"; do
-    grep -qF "$attendu" "$essai/journal-doublures" \
-        || rate "le \`postinst\` n'a pas fait : $attendu"
-done
-grep -q 'ASL_ATTESTATION' "$essai/dit-installation" \
-    || rate "le \`postinst\` n'imprime pas la marche à suivre à l'installation"
-
-# **UNE MISE À JOUR NE RÉPÈTE PAS LA LEÇON.** `dpkg` passe l'ancienne version en
-# second argument ; un paquet qui redonnerait les trois étapes à chaque montée
-# de version apprendrait à l'exploitant à ne plus lire ce qu'il imprime.
-: > "$essai/journal-doublures"
-if ! PATH="$doublures:$PATH" sh "$essai/CONTROLE/postinst" configure 0.0.9 \
-        > "$essai/dit-montee" 2>&1; then
-    rate "le \`postinst\` échoue à la mise à jour :
-$(cat "$essai/dit-montee")"
-fi
-grep -q 'ASL_ATTESTATION' "$essai/dit-montee" \
-    && rate "le \`postinst\` répète la marche à suivre à chaque mise à jour"
-grep -qF "chmod 0750 /etc/asl-server" "$essai/journal-doublures" \
-    || rate "la mise à jour ne reprend pas les droits du répertoire des clés"
-
-# Et le `prerm` arrête AVANT que les fichiers partent.
-: > "$essai/journal-doublures"
-PATH="$doublures:$PATH" sh "$essai/CONTROLE/prerm" remove > /dev/null 2>&1 \
-    || rate "le \`prerm\` échoue"
-grep -qF "systemctl stop asl-server" "$essai/journal-doublures" \
-    || rate "le \`prerm\` n'arrête pas le service avant de retirer le binaire"
-conclure "installation, mise à jour et retrait, sans rien toucher"
+# La clé que l'on fait frapper est celle que l'unité passe par credential.
+grep -qF 'asl-server --new-identity-key' paquet/installation.txt \
+    || rate "installation.txt ne dit pas comment frapper la clé"
+grep -qF -- '-m 0600 "$k/identite.key" /etc/asl-server/identite.key' paquet/installation.txt \
+    || rate "installation.txt n'installe pas la clé en 0600 sous /etc/asl-server/identite.key, que l'unité lit"
+# Ce que les scripts faisaient, et que l'exploitant fait désormais.
+grep -qF 'systemctl daemon-reload' paquet/installation.txt \
+    || rate "installation.txt ne dit pas de recharger systemd après une mise à jour"
+grep -qF 'systemctl disable --now asl-server' paquet/installation.txt \
+    || rate "installation.txt ne dit pas d'arrêter le service avant un retrait"
+grep -qF 'systemctl disable --now asl-server' paquet/retrait.txt \
+    || rate "retrait.txt ne dit pas d'arrêter le service avant un retrait"
+conclure "chaque chemin écrit est un chemin qui existe"
 
 if [ "$fautes" -ne 0 ]; then
     printf '\nÉCHEC : %s contrôle(s) du paquet n'"'"'ont pas passé.\n' "$fautes" >&2

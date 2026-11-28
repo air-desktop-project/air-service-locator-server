@@ -70,7 +70,10 @@
 #
 # Non cité, comme `$ASL_ATTESTATION` : vide, l'argument disparaît, et rien ne
 # passe à `asl-server` ; rempli, systemd DÉCOUPE sur les espaces, et les
-# `--peer…` arrivent séparés. Le drop-in, lui, CITE l'affectation entière —
+# `--peer…` arrivent séparés. **Il ne redonne JAMAIS `--identity-key`** : la
+# clé est déjà sur la ligne, par credential (plus bas), et l'annuaire refuse
+# une redite (2026-11-28) en nommant le fragment à corriger. Le drop-in, lui,
+# CITE l'affectation entière —
 # `Environment="ASL_REPLICATION=--peer … --peer-key …"` — parce que
 # `Environment=` découpe aussi sa ligne sur les espaces, avant d'y lire des
 # affectations : sans guillemets, la variable ne vaudrait que `--peer` et
@@ -86,25 +89,37 @@ Wants=network-online.target
 
 [Service]
 Type=exec
-User=asl-server
-Group=asl-server
 
-# **L'ANNUAIRE REFUSE DE TOURNER EN ROOT** (C8), et le vérifie lui-même avant
-# de lire quoi que ce soit. Ces deux lignes sont la ceinture ; son refus est
-# les bretelles.
+# ── UN SERVICE SYSTÈME, NON ROOT, SANS COMPTE À CRÉER (C21) ─────────────────
 #
+# **Pourquoi un service système** (C21 exige qu'on le dise) : l'annuaire écoute
+# pour toute la machine et vit sans session ouverte ; une unité utilisateur
+# s'arrêterait avec la session de qui l'a lancée.
 #
-# **LA CLÉ D'IDENTITÉ EST UNE LIGNE FIXE, COMME L'ENTREPÔT** (0.34.0, fin de
-# la transition, décision 58) : l'annuaire ne présente QUE le certificat
-# qu'elle signe, et ne démarre pas sans elle — `asl-server --new-identity-key
-# /etc/asl-server/identite.key` la frappe. `$ASL_TLS` et la chaîne d'hier
-# (`--certificate`/`--key`) ont disparu ; un drop-in d'avant qui pose encore
-# `Environment=ASL_TLS=` est sans effet — plus rien ne lit la variable. Un
-# `$ASL_REPLICATION` d'avant qui redonne `--identity-key` avec le MÊME chemin
-# ne change rien non plus : la dernière occurrence l'emporte, et c'est la même.
+# **`DynamicUser=yes`** : systemd alloue l'utilisateur `asl-server` au
+# démarrage et le rend à l'arrêt. Aucun compte à créer, donc AUCUN `postinst`
+# (C22). L'entrepôt (`StateDirectory=`, plus bas) vit en
+# `/var/lib/private/asl-server`, que systemd lui remet à chaque démarrage, et
+# `/var/lib/asl-server` en est le lien. **L'annuaire refuse toujours de tourner
+# en root** (C8) : un utilisateur dynamique ne l'est jamais.
+#
+# Une machine qui porte encore le compte STATIQUE `asl-server` d'avant (créé par
+# l'ancien `postinst`) le verrait réutilisé par systemd ; la migration — clé,
+# fragment, `deluser` — est dans le README, « Passer à DynamicUser ».
+DynamicUser=yes
+
+# **LA CLÉ D'IDENTITÉ ARRIVE PAR CREDENTIAL** (décision 58, C21). Le fichier de
+# l'exploitant reste `0600 root:root` ; systemd le lit en root et le remet au
+# service dans un répertoire à lui seul (`$CREDENTIALS_DIRECTORY`, `%d`), en
+# lecture seule, que personne d'autre ne voit. L'annuaire ne lit que la clé
+# privée : son certificat se recalcule en mémoire. `asl-server
+# --new-identity-key` la frappe — en utilisateur ordinaire, puisqu'il refuse
+# root, et root l'installe en `0600` (installation.txt). Un fragment qui
+# redonne `--identity-key` est REFUSÉ au démarrage, en le nommant.
+LoadCredential=identity-key:/etc/asl-server/identite.key
 ExecStart=/usr/bin/asl-server \
     --store /var/lib/asl-server/annuaire.redb \
-    --identity-key /etc/asl-server/identite.key \
+    --identity-key %d/identity-key \
     --attestation $ASL_ATTESTATION \
     $ASL_ANDROID \
     $ASL_POUSSEE \
@@ -132,7 +147,9 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 NoNewPrivileges=yes
 
-# L'entrepôt, créé par systemd en 0700 au nom du service.
+# L'entrepôt, créé par systemd en 0700 au nom du service — sous
+# `DynamicUser=yes`, en `/var/lib/private/asl-server`, lié depuis
+# `/var/lib/asl-server`, et remis à l'uid du jour à chaque démarrage.
 StateDirectory=asl-server
 StateDirectoryMode=0700
 
