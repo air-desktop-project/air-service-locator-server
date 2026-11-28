@@ -89,11 +89,11 @@ changement de préfixe déprécie les adresses de l'ancien avant de les retirer,
 et un voisin peut encore en parler entre-temps ; la grâce laisse ces
 conversations finir. Elle ne rouvre jamais un réseau qu'on n'a pas vu.
 
-**Le recalcul** se fait à chaque événement d'adresse ou de route
-(`ip -o monitor address route` réveille le gardien) et au moins toutes les
-`--interval` secondes (dix par défaut). Ce que le gardien croit vient toujours
-d'une relecture complète, jamais de l'événement : un événement perdu retarde,
-il ne trompe pas.
+**Le recalcul** se fait toutes les `--interval` secondes (cinq par défaut),
+par une relecture complète de `/proc` — quelques microsecondes. Le premier jet
+se faisait réveiller par `ip -o monitor` ; il est retiré (§9, « Les programmes
+qu'il lance ») : un programme de moins lancé avec une capacité, pour cinq
+secondes au plus de délai, que la grâce couvre largement.
 
 ---
 
@@ -296,21 +296,64 @@ apprises du lien, jamais un nom.
 
 ---
 
-## 9. La sécurité d'un démon root
+## 9. La sécurité : un service système, NON root (C21, C22)
 
-- **`CAP_NET_ADMIN`, et rien d'autre** (`CapabilityBoundingSet=`). Système de
-  fichiers en lecture seule (`ProtectSystem=strict`) : le gardien lit
-  `/etc/asl` et `/proc`, n'écrit nulle part. L'accroche est posée par
-  `--install-hook`, lancé à la main par l'exploitant, jamais par le service.
+**Pourquoi un service système** (C21 exige qu'on le dise) : le gardien agit
+pour toute la machine, et `ipset` comme nftables demandent `CAP_NET_ADMIN`,
+qu'une unité utilisateur ne peut pas recevoir — seul systemd la cède.
+
+- **Pas root : un utilisateur dynamique et une capacité.** `DynamicUser=yes`
+  (un uid jetable à chaque démarrage, aucun compte à créer, donc aucun
+  `postinst`), `AmbientCapabilities=CAP_NET_ADMIN` et
+  `CapabilityBoundingSet=CAP_NET_ADMIN` : ni lui ni rien de ce qu'il lance
+  ne peut acquérir une autre capacité. Même chose pour
+  `asl-guardian-sets.service`. **Vérifié sur speedy le 2026-11-28** : sous
+  l'uid dynamique, `CapEff`, `CapBnd` et `CapAmb` valent `CAP_NET_ADMIN`
+  seule, `ipset restore` réussit, et sans la capacité le noyau refuse
+  (« Operation not permitted »). Le binaire refuse de tourner sans elle, et
+  dit au journal s'il tourne en root alors qu'il n'en a pas besoin.
+- **Root reste l'exception, une seule, et justifiée** : `asl-guardian
+  --install-hook`, lancé à la main par l'exploitant, une fois. Il écrit deux
+  fichiers d'ufw qui appartiennent à root (`/etc/ufw/before*.rules`, `0640`),
+  active une unité et recharge ufw — trois gestes que nul autre que root ne
+  peut faire, et qui ne se refont plus ensuite. `--remove` et
+  `--remove-hook` (le `prerm`) le défont, en root pour la même raison.
+- **Système de fichiers en lecture seule** (`ProtectSystem=strict`, implicite
+  avec `DynamicUser`) : le service lit `/etc/asl` et `/proc`, n'écrit nulle
+  part, et ne lit même pas `/etc/ufw` (il le dit au démarrage).
 - **Aucune écoute réseau.** Sa seule entrée est la socket Unix locale (§4).
-  Ses sorties : netlink (`ipset`, `ip monitor`), et, pour la box, la
-  multidiffusion SSDP du lien et l'HTTP vers la passerelle.
+  Ses sorties : netlink (par `ipset`), et, pour la box, la multidiffusion
+  SSDP du lien et l'HTTP vers la passerelle.
+
+### Les programmes qu'il lance : par leur chemin, vérifiés
+
+- **Aucune recherche par `PATH`.** `ipset` (`/usr/sbin/ipset`), `ufw`
+  (`/usr/sbin/ufw`) et `systemctl` (`/usr/bin/systemctl`) sont nommés par
+  leur chemin absolu. Avant chaque lancement, le fichier, liens résolus, et
+  chacun de ses répertoires doivent appartenir à root et ne s'écrire ni par
+  le groupe ni par les autres ; sinon il n'est pas lancé, et le journal dit
+  lequel. L'environnement est vidé (sauf `LC_ALL=C`).
+- **Le jugement de coût, en clair.** Parler netlink directement, en Rust,
+  supprimerait ces programmes. Pour les adresses, c'est faisable (une
+  socket `rtnetlink`), mais seulement par `libc` et de l'`unsafe` — que le
+  dépôt client ne permet que dans `asl-adresses` — ou par une crate tierce
+  qui en porte (`netlink-sys`). Pour ipset, aucune crate en Rust pur ne sert
+  le protocole nfnetlink d'`ip_set` : il faudrait l'écrire à la main
+  (création, vidage, ajout, échange, destruction, attributs imbriqués) et le
+  fuzzer (C3) — un chantier à part entière. **Choix** : `ip monitor` est
+  retiré (§3) ; `ipset` reste, vérifié ; le codec netlink d'ipset est nommé
+  au §13.
 - **Il ne touche que ce qui est à lui** : ses deux ensembles, ses deux
   accroches marquées, ses trous dans la box. Il ne lit ni ne réécrit aucune
   autre règle.
 - **`asl-guardian --remove` défait tout** : services arrêtés et désactivés,
   accroches retirées, ufw rechargé, ensembles détruits, trous de la box
-  retirés. **À faire avant de retirer le paquet** — voir §12, question G1.
+  retirés. **Le retrait du paquet le fait aussi** (G1, tranché) : le `prerm`
+  est une ligne, `exec /usr/sbin/asl-guardian --remove-hook "$@"` (C22), et
+  c'est le binaire qui décide — `upgrade` et `failed-upgrade` gardent tout,
+  un retrait défait tout. Éprouvé sur speedy : `dpkg -r asl-guardian` rend
+  les fichiers d'ufw, `iptables-save` et `ip6tables-save` identiques à
+  l'avant.
 - **Arrêté ou tombé, il laisse les ensembles comme ils étaient** : un
   redémarrage ne ferme rien. Seul `--remove` vide.
 - **Les entrées sont bornées** : 1 024 ports par déclaration, des /64 au plus
@@ -348,8 +391,8 @@ Le cas du 2026-11-12, rejoué avec le gardien :
 
 1. La box annonce le nouveau préfixe. Les machines prennent une adresse dans
    `2a01:cb19:aa5:9600::/64` ; celles de l'ancien sont dépréciées.
-2. `ip monitor` réveille le gardien de chaque machine **dans la seconde**.
-   Il relit, voit le nouveau /64, l'ajoute à `local-network` — l'ancien y
+2. Le gardien de chaque machine relit `/proc` **dans les cinq secondes**,
+   voit le nouveau /64, l'ajoute à `local-network` — l'ancien y
    reste, par la grâce —, et échange ses ensembles.
 3. Les ouvertures `local-network` (sshd, annuaire local entre membres)
    acceptent les deux préfixes ; celles en `anywhere` (échos, 6630) n'ont pas
@@ -369,16 +412,12 @@ chaque version du gardien.
 
 ## 12. Les questions ouvertes
 
-- **G1 — le retrait du paquet sans `--remove`.** Les paquets de la suite n'ont
-  aucun script de mainteneur (aucune exécution en root à l'installation).
-  Mais un `asl-guardian` retiré sans `--remove` laisse l'accroche dans ufw
-  sans plus rien pour créer ses ensembles au démarrage — et ufw ne chargerait
-  plus rien. Trois voies : (a) un `prerm` qui ne fait QUE retirer les deux
-  blocs (exception nommée à la règle « aucun script ») ; (b) l'accroche
-  posée dans un fichier que le paquet possède et qu'ufw inclut — ufw n'a pas
-  d'inclusion ; (c) la documentation et le refus de `dpkg -r` tant qu'une
-  accroche est posée. **À trancher par Thierry** ; d'ici là, l'unité et la
-  description du paquet le disent.
+- ~~**G1 — le retrait du paquet sans `--remove`.**~~ **Tranché (Thierry,
+  2026-11-28) : un `prerm` limité au retrait**, réduit à
+  `exec /usr/sbin/asl-guardian --remove-hook "$@"` (C22) ; le binaire fait
+  le travail (§9). Sans lui, un `asl-guardian` retiré laissait l'accroche
+  dans ufw sans rien pour créer ses ensembles, et ufw n'aurait plus rien
+  chargé au démarrage suivant.
 - **G2 — `local-network` en IPv4 derrière un NAT double** : le sous-réseau
   sur le lien suffit pour la maison ; un réseau d'entreprise à plusieurs
   sous-réseaux internes demandera `--network` pour en ajouter.
@@ -398,10 +437,15 @@ chaque version du gardien.
 - `local-network` suivi en continu (§3), avec la grâce ;
 - ufw par deux ensembles `ipset` et l'accroche (§7.1), `--install-hook`,
   `--create-sets`, `--remove`, `--show` ;
-- les deux unités système, posées désactivées, et le paquet sans script de
-  mainteneur ;
-- l'essai réel de changement de préfixe sur helium (une adresse de
-  documentation `2001:db8::/32` ajoutée puis retirée).
+- les deux unités système, posées désactivées, **non root**
+  (`DynamicUser=yes`, `CAP_NET_ADMIN` seule — C21) ; le `prerm` réduit à un
+  `exec` (C22), vérifié par `check-paquet-guardian.sh` ;
+- les programmes lancés par chemin absolu, vérifiés (§9) ; `ip monitor`
+  retiré ;
+- l'essai réel sur speedy : une adresse de documentation `2001:db8::/32`
+  ajoutée puis retirée, suivie et oubliée à la grâce ; un port déclaré
+  accepté, son voisin jeté ; puis le paquet installé, le service sous un uid
+  dynamique, et `dpkg -r` qui rend le pare-feu identique à l'avant.
 
 **Reste, dans l'ordre :**
 
@@ -411,4 +455,6 @@ chaque version du gardien.
 3. la box (§8), et la migration de la passerelle de l'écho ;
 4. nftables natif (§7.2) pour les racines ; firewalld (§7.3) ; macOS (§7.4) ;
 5. `asl firewall` et le recoupement avec les sondes (§10) ;
-6. l'essai de changement de préfixe dans la CI, sur un espace de noms réseau.
+6. l'essai de changement de préfixe dans la CI, sur un espace de noms réseau ;
+7. le codec netlink d'`ip_set` en Rust, fuzzé, pour ne plus lancer `ipset`
+   (§9) — s'il s'écrit sans `unsafe` hors d'`asl-adresses`.
