@@ -25,6 +25,10 @@ encore ».
 | C16 | Une seule toolchain, celle d'Air, datée | `check-toolchain.sh` |
 | C17 | Tout enregistrement porte son origine, et rompre une relation efface ce qui en vient — **sauf le journal** | `asl-registre` : le type ; `asl-store` : trois essais |
 | C18 | Le journal expire à 90 jours, et n'ouvre aucun canal temporel | `asl-store` : l'expiration par intervalle et trois essais ; la temporisation reste **à écrire** |
+| C19 | Aucun tiers n'est appelé, et l'attestation est un choix de l'exploitant | Revue ; les racines d'attestation sont des fichiers (`--android-roots`) |
+| C20 | ASL fonctionne sans DNS | Revue ; les essais joignent par adresse et clé |
+| C21 | Un service système se justifie par écrit, et tourne non root : `DynamicUser=yes` (ou un compte dédié justifié) et les seules capacités nécessaires ; root est une exception écrite | `check-paquet-guardian.sh` (client) : `DynamicUser`, capacité ambiante = ensemble borné ; `check-paquet.sh` (serveur) : `User=asl-server`, aucune capacité |
+| C22 | Rien ne s'exécute en script shell chez l'exploitant : des binaires ; un script de mainteneur imposé par dpkg est une ligne `exec` vers le binaire | `check-paquet-guardian.sh` (client) : le `prerm` à la lettre, les `Exec*=` des unités ; `check-paquet.sh` (client) : aucun script ; **le paquet serveur est en écart**, à convertir |
 
 ---
 
@@ -935,3 +939,88 @@ propagées par ce service. »
   jamais. Les locateurs des racines sont des adresses d'hébergeur ; ce qui ne
   change pas, ce sont leurs clés, et les nouveaux locateurs s'apprennent sur une
   connexion vérifiée par clé (décision 56).
+
+## C21 — Un service système se justifie, et tourne non root
+
+**Posée le 2026-11-28 par Thierry**, avec le gardien des ouvertures
+(`guardian.md`, décision 112), qui en est le premier sujet.
+
+- **Un service système est permis, mais chacun est expressément justifié dans
+  la documentation** : ce qu'il fait pour toute la machine qu'une unité
+  utilisateur ne pourrait pas faire. Aujourd'hui : `asl-server` (l'annuaire
+  écoute pour tous et vit sans session ouverte — `paquet/asl-server.service`)
+  et `asl-guardian` (il tient le pare-feu de la machine, et seul systemd
+  peut céder `CAP_NET_ADMIN` — `guardian.md` §9). `asl echo` reste une unité
+  utilisateur.
+- **Par défaut, il tourne NON root** : un compte dédié — de préférence
+  `DynamicUser=yes`, qui n'en crée aucun et ne demande donc aucun `postinst` —
+  et **les seules capacités nécessaires**, en `AmbientCapabilities=`, bornées
+  par `CapabilityBoundingSet=` à ces mêmes capacités. `asl-guardian` :
+  `DynamicUser=yes`, `CAP_NET_ADMIN` seule. `asl-server` : `User=asl-server`,
+  aucune capacité.
+- **Root est une exception écrite et justifiée, jamais un automatisme.** La
+  seule aujourd'hui : `asl-guardian --install-hook` (et ce qui le défait),
+  un geste de l'exploitant, une fois, parce qu'il écrit deux fichiers d'ufw
+  qui appartiennent à root (`guardian.md` §9). Aucun service ne tourne en
+  root.
+- **C8 reste en vigueur** : `asl-server` refuse de démarrer en root, et `asl
+  echo` aussi.
+
+**Contrôle** : `check-paquet-guardian.sh` (dépôt client) lit les deux unités du
+gardien — `DynamicUser=yes`, ni `User=root` ni `User=0`, `AmbientCapabilities=`
+et `CapabilityBoundingSet=` égales à `CAP_NET_ADMIN` ; `check-paquet.sh` (ici)
+exige `User=asl-server`. Une unité nouvelle entre dans l'un de ces contrôles,
+ou n'entre pas dans un paquet.
+
+## C22 — Rien ne s'exécute en script shell chez l'exploitant : des binaires
+
+**Posée le 2026-11-28 par Thierry.**
+
+- **Ce qui s'exécute chez l'exploitant est un binaire** de la suite — un
+  service, une commande, un geste de dpkg. Aucune unité ne lance `sh -c`,
+  aucune commande n'est un script, aucune logique ne vit dans un script de
+  mainteneur.
+- **Un script de mainteneur que dpkg impose se réduit à une ligne `exec` vers
+  le binaire**, sans logique : le `prerm` d'`asl-guardian` est
+  `#!/bin/sh` puis `exec /usr/sbin/asl-guardian --remove-hook "$@"`, et c'est
+  le binaire qui distingue une mise à jour d'un retrait. Le contrôle de
+  paquet vérifie le script à la lettre.
+- **Les programmes que nos binaires lancent sont nommés par leur chemin
+  absolu**, jamais cherchés dans `PATH`, et refusés si le fichier ou l'un de
+  ses répertoires n'appartient pas à root ou s'écrit par un autre que root
+  (`guardian.md` §9).
+
+### Ce que cela protège, et ce que cela ne protège pas
+
+**Un binaire n'est pas inviolable par root.** Root peut le remplacer, le
+modifier, le lancer sous un débogueur, ou changer la bibliothèque qu'il
+charge. Ce que la règle gagne est ailleurs : **pas d'interpréteur entre la
+décision et l'acte** (un script se modifie d'un éditeur, se lit d'un `PATH`,
+s'étend d'une variable), **une logique écrite une fois, éprouvée et
+couverte** dans le dépôt plutôt que recopiée dans un shell qu'aucun essai ne
+lance, et **un objet qui se vérifie** — une empreinte, une signature.
+
+Ce qui protège vraiment ce binaire contre qui le modifierait, et que cette
+contrainte ne remplace pas :
+
+- **un paquet signé** (dépôt APT signé) et `dpkg --verify`, qui compare les
+  fichiers posés aux empreintes du paquet ;
+- **fs-verity ou IMA/EVM**, qui font vérifier par le noyau l'intégrité d'un
+  fichier à chaque lecture ou exécution ;
+- **`/usr` en lecture seule** (monté ainsi, ou image système immuable) ;
+- **Secure Boot** et une chaîne de démarrage mesurée, sans quoi le noyau
+  lui-même n'est pas digne de confiance.
+
+Aucune de ces protections n'est posée par nos paquets aujourd'hui ; nous ne
+promettons rien de plus que ce qui est écrit ici.
+
+**Contrôle** : `check-paquet-guardian.sh` (dépôt client) — le `prerm` est
+exactement `paquet/prerm`, deux lignes, la seconde un `exec` vers
+`/usr/sbin/asl-guardian`, aucun autre script ; les `Exec*=` des unités ne
+lancent que `/usr/sbin/asl-guardian`. `check-paquet.sh` (dépôt client) : le
+paquet `asl` n'a aucun script. **Écart connu, à corriger** : le paquet
+d'`asl-server` porte un `postinst`, un `prerm` et un `postrm` en shell (le
+compte `asl-server`, `/var/lib/asl-server`, le purge). Ils doivent devenir
+des `exec` vers `asl-server` — ou disparaître avec `DynamicUser=yes` et
+`StateDirectory=` (C21) — et `check-paquet.sh` ici les vérifier à la lettre.
+**Contrôle à écrire.**

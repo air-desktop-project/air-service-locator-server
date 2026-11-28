@@ -8,6 +8,7 @@
 | [`replication.md`](replication.md) | COMMENT les deux racines se répliquent : le transport, les deux qui écrivent et la règle de conflit, l'horloge, le rattrapage, ce que le client voit. Spécifié, pas écrit. |
 | [`journal.md`](journal.md) | Ce qui est journalisé, ce qu'on en garde, et pourquoi c'est un actif à part. |
 | [`transport.md`](transport.md) | La greffe de la pile QUIC et HTTP/3 : ce qui est repris, ce qui ne pouvait pas l'être, et ce qu'elle coûte. |
+| [`guardian.md`](guardian.md) | Le gardien des ouvertures : ce que le service déclare au pare-feu de la machine et à la box, en portée et jamais en adresse, pour survivre à un changement de préfixe (décision 112). |
 | [`contraintes.md`](contraintes.md) | Les dix-huit règles que le code doit tenir, et ce qui les fait respecter. |
 
 **Ils sont dans CE dépôt, et pas dans les trois.** Le modèle et le protocole
