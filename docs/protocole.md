@@ -2469,6 +2469,12 @@ nft add rule inet asl entree udp dport 6631-6639 accept
 sudo ufw allow proto udp from any to any port 6631:6639 comment 'asl-echo'
 ```
 
+**Depuis la décision 112 (2026-11-28), ce geste revient au gardien des
+ouvertures** (`guardian.md`) : l'écho y déclare le port qu'il a tiré, et
+`asl-guardian` le tient dans ufw ou nftables — et dans la box —, quel que soit
+le préfixe du moment. La règle ci-dessus reste la voie d'une machine sans
+gardien.
+
 **Neuf ports, et c'est assez** : un écho par machine, et le tirage n'a qu'à
 éviter un port déjà pris sur la même machine — un redémarrage en tire un
 autre. La plage suit celle de l'annuaire (6630, `--listen`), et ne la
