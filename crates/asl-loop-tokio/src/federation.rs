@@ -688,7 +688,7 @@ fn ligne_de_paire(
             "PAIRE MAL RÉGLÉE (sans-peer) : les racines disent que cet annuaire local ({moi}) \
              a un autre membre accepté, {autres}, et ce membre tourne SANS --peer — les deux ne \
              se répliquent pas, chacun frappe ses propres s-…, et un daemon qui bascule de l'un \
-             à l'autre change d'identifiant. Réglez --peer <hôte:port> et --peer-key <la clé \
+             à l'autre change d'identifiant. Réglez --peer <n-…> (ou <hôte:port>) et --peer-key <la clé \
              publique de {autres}> (docs/annuaires.md §2 ter, décision 70). Cet annuaire \
              continue de servir."
         ),
@@ -758,6 +758,53 @@ pub struct Federateur {
     /// ([`crate::racines::visite_ipv4_pour`]). `None` : la voie est déjà en
     /// IPv4, ou la racine n'a pas d'adresse IPv4 connue.
     pub visite_ipv4: Option<std::net::SocketAddr>,
+    /// **Où joindre le pair, quand `--peer` ne dit que son identité**
+    /// (0.47.0, décision 110) : le fédérateur le demande aux racines à chaque
+    /// tour de paire et le range ici, où le tireur le lit à chaque session.
+    /// `None` : `--peer` dit une adresse, et l'on ne demande rien.
+    pub adresses_du_pair: Option<Arc<AdressesDuPair>>,
+}
+
+/// Où joindre le pair d'un annuaire local réglé par `--peer <n-…>`
+/// (0.47.0, décision 110) — ce que les racines disent de lui, **relu à chaque
+/// tour de paire** : quand le préfixe de la box change, le pair republie son
+/// localisateur détecté (décision 64), les racines le rendent, et la session
+/// suivante du tireur va à la nouvelle adresse. Aucune configuration ne
+/// porte d'adresse qui vieillirait.
+#[derive(Debug, Default)]
+pub struct AdressesDuPair {
+    /// Les adresses, dans l'ordre où les racines les rendent.
+    liste: Mutex<Vec<String>>,
+}
+
+impl AdressesDuPair {
+    /// Rien encore : aucune racine n'a parlé.
+    #[must_use]
+    pub fn inconnues() -> Self {
+        Self::default()
+    }
+
+    /// Range ce que les racines disent ; rend `true` si cela a changé.
+    pub fn poser(&self, adresses: Vec<String>) -> bool {
+        let mut liste = self
+            .liste
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *liste == adresses {
+            return false;
+        }
+        *liste = adresses;
+        true
+    }
+
+    /// Les adresses connues, à essayer dans l'ordre.
+    #[must_use]
+    pub fn lire(&self) -> Vec<String> {
+        self.liste
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
 }
 
 /// Où l'on joint cet annuaire, tel que les fédérateurs le publient aux
@@ -1045,23 +1092,27 @@ impl Federateur {
         connexion: &mut Connexion,
         muette: &mut bool,
     ) -> Result<(), Faute> {
-        let mut corps = [0_u8; 64];
-        let combien = DeclarationDePair { pair: self.pair }
-            .encoder(&mut corps)
-            .unwrap_or(0);
-        let reponse = connexion
-            .requete(
-                b"PUT",
-                b"/v1/federation/paire",
-                &[(b"content-type", b"application/json")],
-                corps.get(..combien).unwrap_or_default(),
-            )
-            .await?;
+        let adressee = self.adresses_du_pair.is_some();
+        let reponse = self.declarer_la_paire(connexion, adressee).await?;
+        // **UNE RACINE D'AVANT LA 0.47.0 REFUSE LE DRAPEAU** (décision 110) :
+        // on le dit, et l'on redemande sans lui — la paire se juge encore,
+        // mais l'adresse du pair ne viendra pas de cette racine-là.
+        let reponse = if adressee && reponse.statut.value() == 400 {
+            (self.journal)(format!(
+                "fédération vers {} : la racine ne sait pas dire où joindre le pair \
+                 (antérieure à la 0.47.0 ?) — --peer <n-…> attend une racine à jour",
+                self.adresse
+            ));
+            self.declarer_la_paire(connexion, false).await?
+        } else {
+            reponse
+        };
+        let mut places = [("", None); asl_api::annuaire::ADRESSES_DE_PAIRE_MAX];
         let lue = match reponse.statut.value() {
-            200 => PaireRendue::decoder(&reponse.corps).ok(),
+            200 => PaireRendue::decoder_avec(&reponse.corps, &mut places).ok(),
             _ => None,
         };
-        let Some(lue) = lue else {
+        let Some((lue, combien)) = lue else {
             if !*muette {
                 (self.journal)(format!(
                     "fédération vers {} : la racine ne dit pas la paire ({}) — antérieure à \
@@ -1078,7 +1129,49 @@ impl Federateur {
         if let Some(ligne) = self.paire.constater(moi, self.pair, &membres, maintenant()) {
             (self.journal)(ligne);
         }
+        // **OÙ EST LE PAIR, SELON LES RACINES** (décision 110) : seulement les
+        // adresses de CE pair — celui de `--peer-key` —, jamais d'un autre
+        // membre ; une réponse sans adresse ne vide pas ce qu'on savait.
+        if let (Some(ou), Some(pair)) = (&self.adresses_du_pair, self.pair) {
+            let siennes: Vec<String> = places
+                .iter()
+                .take(combien)
+                .filter(|(_, membre)| *membre == Some(pair))
+                .map(|(adresse, _)| (*adresse).to_owned())
+                .collect();
+            if !siennes.is_empty() && ou.poser(siennes.clone()) {
+                (self.journal)(format!(
+                    "paire : {pair} se joint à {} — dit par la racine {} (--peer par identité, \
+                     décision 110)",
+                    siennes.join(", "),
+                    self.adresse
+                ));
+            }
+        }
         Ok(())
+    }
+
+    /// Un `PUT /v1/federation/paire`, avec ou sans le drapeau des adresses.
+    async fn declarer_la_paire(
+        &self,
+        connexion: &mut Connexion,
+        adresses: bool,
+    ) -> Result<ams_h3::ReponseRecue, Faute> {
+        let mut corps = [0_u8; 96];
+        let combien = DeclarationDePair {
+            pair: self.pair,
+            adresses,
+        }
+        .encoder(&mut corps)
+        .unwrap_or(0);
+        connexion
+            .requete(
+                b"PUT",
+                b"/v1/federation/paire",
+                &[(b"content-type", b"application/json")],
+                corps.get(..combien).unwrap_or_default(),
+            )
+            .await
     }
 
     /// Tire toutes les parts des machines de nos domaines, et les range ;

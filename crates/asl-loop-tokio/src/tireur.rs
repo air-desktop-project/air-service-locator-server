@@ -54,7 +54,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use ams_h3::{Http3Client, Transport};
 use ams_proto_quic::{ConnectionId, Directional, StreamId};
@@ -106,6 +106,8 @@ const BRUIT_CENTIEMES: u64 = 20;
 pub struct EtatDeLaVoie {
     /// La connexion sortante est-elle ouverte et prouvée ?
     ouverte: AtomicBool,
+    /// Combien d'ouvertures ont échoué de suite (0.47.0, décision 111).
+    echecs: AtomicU32,
 }
 
 impl EtatDeLaVoie {
@@ -114,7 +116,22 @@ impl EtatDeLaVoie {
     pub const fn nouvelle() -> Self {
         Self {
             ouverte: AtomicBool::new(false),
+            echecs: AtomicU32::new(0),
         }
+    }
+
+    /// Combien d'ouvertures ont échoué de suite — zéro dès qu'une voie
+    /// s'ouvre (0.47.0, décision 111). C'est ce que `GET /v1/replication`
+    /// rend, pour qu'un écran dise « la paire ne se joint plus » plutôt
+    /// que rien.
+    #[must_use]
+    pub fn echecs(&self) -> u32 {
+        self.echecs.load(Ordering::Acquire)
+    }
+
+    /// Le tireur dit combien d'échecs de suite il compte.
+    fn compter(&self, echecs: u32) {
+        self.echecs.store(echecs, Ordering::Release);
     }
 
     /// La connexion sortante est-elle ouverte et prouvée en ce moment ?
@@ -150,8 +167,14 @@ enum FinDeFlux {
 pub struct Tireur {
     /// Ce qui se souvient, partagé avec la boucle qui sert.
     pub entrepot: Arc<Entrepot>,
-    /// L'adresse du pair, telle que l'exploitant l'a réglée — `hôte:port`.
+    /// L'adresse du pair, telle que l'exploitant l'a réglée — `hôte:port`,
+    /// ou son identité `n-…` seule (décision 110), et alors les adresses
+    /// viennent de [`Self::adresses_du_pair`].
     pub adresse: String,
+    /// **Où joindre le pair selon les racines** (0.47.0, décision 110), quand
+    /// `--peer` ne dit que son identité : relu à chaque session. `None` :
+    /// l'adresse réglée sert.
+    pub adresses_du_pair: Option<Arc<crate::federation::AdressesDuPair>>,
     /// Ce qu'on croit du pair à la poignée de main : sa clé d'identité
     /// (`--peer-key`), et rien d'autre (décision 58).
     pub confiance: crate::confiance::Confiance,
@@ -194,12 +217,21 @@ impl Tireur {
     pub async fn tirer_sans_fin(self) {
         let pair = identifiant_de_racine(&self.cle_du_pair);
         let mut reprise = Reprise::nouvelle(self.plafond_recul_ms.max(1));
+        let mut alarme = Alarme::nouvelle(SEUIL_D_ALERTE, RAPPEL_D_ALERTE_US);
         loop {
             let resultat = self.une_session(pair).await;
             // **L'ÉTAT CHANGE, ET LE JOURNAL LE DIT** (§8) : la voie sortante
             // vers ce pair est coupée, quelle qu'en soit la raison.
             let etait_ouverte = self.etat.ouverte();
             self.etat.poser(false);
+            // **UNE VOIE QUI S'EST OUVERTE REMET LE COMPTE À ZÉRO** (décision
+            // 111) : seules comptent les ouvertures manquées de suite.
+            if etait_ouverte && let Some(echecs) = alarme.reussite() {
+                (self.journal)(format!(
+                    "voie vers {} ({pair}) RÉTABLIE après {echecs} ouverture(s) manquée(s) de suite",
+                    self.decrire()
+                ));
+            }
             match resultat {
                 Ok(()) => {
                     // La connexion s'est fermée proprement (le pair est parti,
@@ -209,29 +241,65 @@ impl Tireur {
                     ));
                     reprise.reussite();
                 }
-                Err(quoi) => {
+                Err(quoi) if etait_ouverte => {
                     (self.journal)(format!(
-                        "voie vers {} ({pair}) {} : {quoi} — état : coupée, reprise n° {}",
-                        self.adresse,
-                        if etait_ouverte {
-                            "rompue"
-                        } else {
-                            "pas ouverte"
-                        },
+                        "voie vers {} ({pair}) rompue : {quoi} — état : coupée, reprise n° {}",
+                        self.decrire(),
                         reprise.essais().saturating_add(1),
                     ));
                 }
+                Err(quoi) => {
+                    // **N ÉCHECS DE SUITE SE SIGNALENT** (décision 111) : les
+                    // premiers se disent un par un ; au seuil, une ALERTE, puis
+                    // une par rappel — plus quarante mille lignes muettes.
+                    match alarme.echec(maintenant()) {
+                        Verdict::Dire => (self.journal)(format!(
+                            "voie vers {} ({pair}) pas ouverte : {quoi} — état : coupée, \
+                             reprise n° {}",
+                            self.decrire(),
+                            reprise.essais().saturating_add(1),
+                        )),
+                        Verdict::Alerte { echecs, depuis_us } => (self.journal)(format!(
+                            "ALERTE : voie vers {} ({pair}) pas ouverte depuis {echecs} essais \
+                             ({} min) — dernière faute : {quoi}. La paire ne se réplique plus : \
+                             vérifiez que le pair tourne, que son pare-feu laisse passer l'UDP \
+                             de l'annuaire, et où il se joint (--peer <n-…> le demande aux \
+                             racines ; décisions 110 et 111).",
+                            self.decrire(),
+                            maintenant().saturating_sub(depuis_us) / 60_000_000,
+                        )),
+                        Verdict::Taire => {}
+                    }
+                    self.etat.compter(alarme.echecs());
+                }
+            }
+            if alarme.echecs() == 0 {
+                self.etat.compter(0);
             }
             let delai = reprise.prochain_delai((self.alea)());
             tokio::time::sleep(core::time::Duration::from_millis(delai)).await;
         }
     }
 
+    /// Ce que le journal dit de la cible : l'adresse réglée, ou l'identité et
+    /// ce que les racines en ont dit.
+    fn decrire(&self) -> String {
+        match &self.adresses_du_pair {
+            None => self.adresse.clone(),
+            Some(ou) => {
+                let connues = ou.lire();
+                if connues.is_empty() {
+                    format!("{} (adresse pas encore dite par les racines)", self.adresse)
+                } else {
+                    connues.join(" | ")
+                }
+            }
+        }
+    }
+
     /// Une session complète : ouvrir, prouver, vérifier, tirer.
     async fn une_session(&self, pair: Identifiant) -> Result<(), Faute> {
-        let cible = self.resoudre().await?;
-        let mut connexion =
-            Connexion::ouvrir(cible, &self.adresse, &self.confiance, self.idle_us).await?;
+        let (mut connexion, cible) = self.ouvrir().await?;
         connexion.maintenir(self.keepalive_us);
 
         // Premier temps : nous prouvons NOTRE identité de racine, comme une
@@ -249,15 +317,34 @@ impl Tireur {
         (self.journal)(format!(
             "voie vers {} ({pair}) ouverte, prouvée dans les deux sens — état : ouverte \
              (TLS : identité par la clé)",
-            self.adresse,
+            cible,
         ));
 
         self.tirer(&mut connexion, pair).await
     }
 
-    /// Résout l'adresse du pair — à chaque session, car le DNS peut bouger.
-    async fn resoudre(&self) -> Result<SocketAddr, Faute> {
-        resoudre(&self.adresse).await
+    /// Ouvre une connexion vers le pair : l'adresse réglée — résolue à chaque
+    /// session, car le DNS peut bouger —, ou, réglé par identité, **chacune
+    /// des adresses que les racines disent de lui, dans l'ordre**, jusqu'à la
+    /// première qui s'ouvre (décision 110). La clé seule décide qu'on parle
+    /// au bon pair : une adresse n'est qu'un endroit où essayer.
+    async fn ouvrir(&self) -> Result<(Connexion, String), Faute> {
+        let candidates = match &self.adresses_du_pair {
+            None => vec![self.adresse.clone()],
+            Some(ou) => ou.lire(),
+        };
+        let mut derniere = Faute::SansAdresse;
+        for adresse in &candidates {
+            let ouverte = async {
+                let cible = resoudre(adresse).await?;
+                Connexion::ouvrir(cible, adresse, &self.confiance, self.idle_us).await
+            };
+            match ouverte.await {
+                Ok(connexion) => return Ok((connexion, adresse.clone())),
+                Err(quoi) => derniere = quoi,
+            }
+        }
+        Err(derniere)
     }
 
     /// Le rattrapage, puis le flux vivant, part après part — et l'amorçage
@@ -642,6 +729,98 @@ impl core::fmt::Display for Faute {
 }
 
 impl std::error::Error for Faute {}
+
+/// Combien d'ouvertures manquées de suite font une ALERTE (décision 111).
+///
+/// **Dix** : avec le recul plafonné à la cadence de maintien, c'est une
+/// à deux minutes d'une voie qui ne s'ouvre pas — assez pour n'être plus un
+/// redémarrage du pair, trop peu pour qu'une panne dure des jours sans mot.
+pub(crate) const SEUIL_D_ALERTE: u32 = 10;
+
+/// Tous les combien redire l'ALERTE tant qu'elle dure, en microsecondes :
+/// dix minutes (décision 111).
+pub(crate) const RAPPEL_D_ALERTE_US: u64 = 600_000_000;
+
+/// Ce qu'il faut dire d'un échec, selon le compte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// Sous le seuil : la ligne ordinaire.
+    Dire,
+    /// Le seuil, ou un rappel : l'ALERTE, avec le compte et depuis quand.
+    Alerte {
+        /// Les échecs de suite.
+        echecs: u32,
+        /// L'instant du premier, en microsecondes.
+        depuis_us: u64,
+    },
+    /// Au-delà du seuil, entre deux rappels : rien.
+    Taire,
+}
+
+/// Le compte des ouvertures manquées de suite, et quand le redire
+/// (0.47.0, décision 111).
+#[derive(Debug)]
+pub(crate) struct Alarme {
+    /// Le seuil.
+    seuil: u32,
+    /// Le rappel, en microsecondes.
+    rappel_us: u64,
+    /// Les échecs de suite.
+    echecs: u32,
+    /// L'instant du premier.
+    depuis_us: u64,
+    /// L'instant de la dernière ALERTE dite, s'il y en a eu une.
+    dite_us: Option<u64>,
+}
+
+impl Alarme {
+    /// Une alarme au repos.
+    pub(crate) const fn nouvelle(seuil: u32, rappel_us: u64) -> Self {
+        Self {
+            seuil,
+            rappel_us,
+            echecs: 0,
+            depuis_us: 0,
+            dite_us: None,
+        }
+    }
+
+    /// Un échec de plus, à cet instant : ce qu'il faut en dire.
+    pub(crate) fn echec(&mut self, maintenant_us: u64) -> Verdict {
+        if self.echecs == 0 {
+            self.depuis_us = maintenant_us;
+        }
+        self.echecs = self.echecs.saturating_add(1);
+        if self.echecs < self.seuil {
+            return Verdict::Dire;
+        }
+        let a_dire = self
+            .dite_us
+            .is_none_or(|dite| maintenant_us >= dite.saturating_add(self.rappel_us));
+        if !a_dire {
+            return Verdict::Taire;
+        }
+        self.dite_us = Some(maintenant_us);
+        Verdict::Alerte {
+            echecs: self.echecs,
+            depuis_us: self.depuis_us,
+        }
+    }
+
+    /// La voie s'est ouverte : le compte retombe. Rend le compte s'il avait
+    /// fait une ALERTE — c'est alors qu'il faut dire « rétablie ».
+    pub(crate) fn reussite(&mut self) -> Option<u32> {
+        let alerte = self.dite_us.map(|_| self.echecs);
+        self.echecs = 0;
+        self.dite_us = None;
+        alerte
+    }
+
+    /// Les échecs de suite.
+    pub(crate) const fn echecs(&self) -> u32 {
+        self.echecs
+    }
+}
 
 /// La politique de reprise (`docs/replication.md` §2.3, `protocole.md` §1.5) :
 /// recul exponentiel, plafonné, bruit de ±20 %, et **on n'abandonne jamais**.
@@ -1111,4 +1290,41 @@ fn graine() -> [u8; 16] {
     graine[..8].copy_from_slice(&a.to_be_bytes());
     graine[8..].copy_from_slice(&b.to_be_bytes());
     graine
+}
+
+#[cfg(test)]
+mod essais {
+    use super::{Alarme, Verdict};
+
+    #[test]
+    fn l_alarme_se_tait_puis_alerte_puis_rappelle_puis_dit_retablie() {
+        // **DÉCISION 111** : trois échecs disent leur ligne, le troisième fait
+        // l'ALERTE, les suivants se taisent jusqu'au rappel.
+        let mut alarme = Alarme::nouvelle(3, 1_000);
+        assert_eq!(alarme.echec(10), Verdict::Dire);
+        assert_eq!(alarme.echec(20), Verdict::Dire);
+        assert_eq!(
+            alarme.echec(30),
+            Verdict::Alerte {
+                echecs: 3,
+                depuis_us: 10
+            }
+        );
+        assert_eq!(alarme.echec(500), Verdict::Taire);
+        assert_eq!(
+            alarme.echec(1_030),
+            Verdict::Alerte {
+                echecs: 5,
+                depuis_us: 10
+            }
+        );
+        assert_eq!(alarme.echecs(), 5);
+        // La voie s'ouvre : « rétablie », avec le compte ; puis le repos.
+        assert_eq!(alarme.reussite(), Some(5));
+        assert_eq!(alarme.echecs(), 0);
+        assert_eq!(alarme.reussite(), None);
+        // Sous le seuil, une ouverture ne dit rien de plus.
+        assert_eq!(alarme.echec(2_000), Verdict::Dire);
+        assert_eq!(alarme.reussite(), None);
+    }
 }

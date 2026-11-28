@@ -6878,6 +6878,9 @@ struct AnnuaireLocal {
     locateurs: Arc<asl_loop_tokio::LocateursPublies>,
     /// Ce qu'il conclut de sa paire (décision 70).
     paire: Arc<asl_loop_tokio::PaireJugee>,
+    /// Où les racines disent que son pair se joint — tout membre réglé avec
+    /// un pair le demande ici, comme `--peer <n-…>` (décision 110).
+    adresses_du_pair: Option<Arc<asl_loop_tokio::AdressesDuPair>>,
 }
 
 /// Lève un annuaire local qui fédère vers cette racine, avec cette clé
@@ -6949,6 +6952,7 @@ async fn lever_un_annuaire_local_qui_sonde(
     let locateurs = Arc::new(asl_loop_tokio::LocateursPublies::fixes(
         locateurs.iter().map(|&texte| texte.to_owned()).collect(),
     ));
+    let adresses_du_pair = pair.map(|_| Arc::new(asl_loop_tokio::AdressesDuPair::inconnues()));
     let federateur = asl_loop_tokio::Federateur {
         entrepot: Arc::clone(&entrepot_local),
         adresse: format!("127.0.0.1:{}", vers.port()),
@@ -6966,6 +6970,7 @@ async fn lever_un_annuaire_local_qui_sonde(
         pair,
         paire: Arc::clone(&paire),
         visite_ipv4,
+        adresses_du_pair: adresses_du_pair.clone(),
     };
     AnnuaireLocal {
         adresse,
@@ -6977,10 +6982,27 @@ async fn lever_un_annuaire_local_qui_sonde(
         entrepot: entrepot_local,
         locateurs,
         paire,
+        adresses_du_pair,
     }
 }
 
 impl AnnuaireLocal {
+    /// Attend que les racines aient dit où joindre son pair (décision 110).
+    async fn attendre_l_adresse_du_pair(&self) -> Vec<String> {
+        let ou = self
+            .adresses_du_pair
+            .as_ref()
+            .expect("un membre réglé avec un pair");
+        for _ in 0..100_u32 {
+            let lues = ou.lire();
+            if !lues.is_empty() {
+                return lues;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("les racines n'ont pas dit où joindre le pair");
+    }
+
     /// Attend que les racines lui aient transmis cette machine.
     async fn attendre_la_machine(&self, machine: Identifiant) {
         for _ in 0..100_u32 {
@@ -8683,6 +8705,13 @@ async fn l_asl_directory_suit_les_voies_de_la_paire_et_voie_le_dit() {
             ),
         ],
         "chaque membre vivant, avec SON `n-…` : {corps}"
+    );
+    // **DÉCISION 110** : helium, réglé avec speedy pour pair, apprend des
+    // racines où le joindre — son locateur publié, et rien de son propre.
+    assert_eq!(
+        helium_local.attendre_l_adresse_du_pair().await,
+        vec!["[2001:db8::51]:6630".to_owned()],
+        "le pair se joint où il publie"
     );
     let liste = scene.mes_annuaires().await;
     for membre in [n_speedy, n_helium] {

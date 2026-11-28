@@ -277,12 +277,23 @@ pub struct Inscription {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReglagePair {
     /// Où elle écoute : `hôte:port`, un nom ou une adresse — une adresse
-    /// IPv6 entre crochets.
+    /// IPv6 entre crochets. **Ou son identité `n-…` seule** (0.47.0,
+    /// décision 110) : un membre d'annuaire local demande alors aux racines
+    /// où joindre l'autre, et aucune adresse ne vieillit dans la
+    /// configuration quand le préfixe de la box change.
     pub adresse: String,
     /// Le fichier de sa clé d'identité publique (`--peer-key`) : ce contre quoi
     /// sa preuve de racine se vérifie, l'identité que la poignée de main
     /// attend (décision 53), et l'ancre réelle (§2.2).
     pub cle: PathBuf,
+}
+
+impl ReglagePair {
+    /// L'identité `n-…`, si `--peer` ne dit qu'elle (décision 110).
+    #[must_use]
+    pub fn identite(&self) -> Option<asl_id::Identifiant> {
+        asl_id::Identifiant::analyser_genre(asl_id::Genre::Annuaire, &self.adresse).ok()
+    }
 }
 
 /// De quoi vérifier une attestation Apple App Attest.
@@ -461,7 +472,8 @@ impl core::fmt::Display for Faute {
             }
             Self::PairInvalide(quoi) => write!(
                 sortie,
-                "--peer attend `hôte:port` (une adresse IPv6 entre crochets), et non « {quoi} »"
+                "--peer attend `hôte:port` (une adresse IPv6 entre crochets), ou l'identité \
+                 `n-…` seule de l'autre membre d'un annuaire local, et non « {quoi} »"
             ),
             Self::IdentiteRedite { premiere, seconde } => write!(
                 sortie,
@@ -536,6 +548,10 @@ asl-server — an air-service-locator service directory.
                             signing certificate and the one the Play Console
                             shows under App signing (at least one required)
   --peer         <host:port> the other root                      (with --peer-key)
+                 | <n-…>    or, for a LOCAL directory, the other member's
+                            identity alone: its address is asked of the roots
+                            and follows a change of the home prefix (needs
+                            --federation; must match --peer-key)
   --peer-key     <path>     the other root's public identity key, 32 raw bytes;
                             the peer is trusted by it, and by nothing else
   --operator-key <path>     the operator's public Ed25519 key, 32 raw bytes;
@@ -1162,6 +1178,10 @@ fn sans_autorite<S: AsRef<str>>(arguments: &[S]) -> Result<(), Faute> {
 /// un à 65535 : zéro n'est pas un port qu'on joint.
 fn adresse_de_pair(donnee: &str) -> Result<String, Faute> {
     let invalide = || Faute::PairInvalide(donnee.to_owned());
+    // **UNE IDENTITÉ SEULE** (décision 110) : l'adresse viendra des racines.
+    if asl_id::Identifiant::analyser_genre(asl_id::Genre::Annuaire, donnee).is_ok() {
+        return Ok(donnee.to_owned());
+    }
     let (hote, port) = donnee.rsplit_once(':').ok_or_else(invalide)?;
     let port: u16 = port.parse().map_err(|_| invalide())?;
     if port == 0 || hote.is_empty() {
@@ -1949,6 +1969,17 @@ mod tests {
                 .unwrap_or_else(|faute| panic!("{bonne} : {faute}"));
             assert_eq!(lus.pair.map(|pair| pair.adresse), Some(bonne.to_owned()));
         }
+        // **UNE IDENTITÉ SEULE** (décision 110).
+        let n = asl_id::Identifiant::depuis_entropie(asl_id::Genre::Annuaire, [0x31; 16]);
+        let texte = n.texte();
+        let lus = Reglages::depuis(avec(&[
+            "--peer",
+            texte.as_str(),
+            "--peer-key",
+            "/argon.pub",
+        ]))
+        .unwrap_or_else(|faute| panic!("{faute}"));
+        assert_eq!(lus.pair.and_then(|pair| pair.identite()), Some(n));
         for mauvaise in [
             "argon",
             "argon:",

@@ -2757,3 +2757,45 @@ fn la_migration_des_services_se_dit_au_journal_une_fois() {
     let _ = std::fs::remove_file(&base);
     let _ = std::fs::remove_file(&cle);
 }
+
+#[test]
+fn un_pair_par_identite_veut_des_racines_et_sa_propre_cle() {
+    // **DÉCISION 110** : `--peer <n-…>` ne vaut que pour un annuaire LOCAL
+    // (l'adresse se demande aux racines), et l'identité dite doit être celle
+    // de `--peer-key`. Les deux fautes se disent avant d'ouvrir une base.
+    let (cle, _, _, _) = identite("pair-id-moi");
+    let (_, pub_autre, _, publique_autre) = identite("pair-id-autre");
+    let n_autre = asl_cle::identifiant_de_racine(&publique_autre);
+    let n_etranger = asl_id::Identifiant::depuis_entropie(asl_id::Genre::Annuaire, [0x77; 16]);
+    let base = std::env::temp_dir().join(format!("asl-bin-{}-pair-id.redb", std::process::id()));
+    let lancer = |pair: &str, federation: bool| {
+        let mut commande = Command::new(env!("CARGO_BIN_EXE_asl-server"));
+        commande
+            .arg("--store")
+            .arg(&base)
+            .arg("--identity-key")
+            .arg(&cle)
+            .args(["--attestation", "optional", "--port", "0", "--peer", pair])
+            .arg("--peer-key")
+            .arg(&pub_autre);
+        if federation {
+            commande.args(["--federation", "[::1]:9=n-0PWT8HZD80QMSPPDZ5CQXXYHQC"]);
+        }
+        commande.output().expect("le binaire se lance")
+    };
+    let sans_racines = lancer(n_autre.texte().as_str(), false);
+    assert!(!sans_racines.status.success());
+    let dit = String::from_utf8_lossy(&sans_racines.stderr);
+    assert!(
+        dit.contains("--federation") && dit.contains("LOCAL"),
+        "{dit}"
+    );
+    let autre_cle = lancer(n_etranger.texte().as_str(), true);
+    assert!(!autre_cle.status.success());
+    let dit = String::from_utf8_lossy(&autre_cle.stderr);
+    assert!(
+        dit.contains(n_etranger.texte().as_str()) && dit.contains(n_autre.texte().as_str()),
+        "{dit}"
+    );
+    let _ = std::fs::remove_file(&base);
+}

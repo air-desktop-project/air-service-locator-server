@@ -910,6 +910,8 @@ pub enum Besoin<'a> {
     DeclarerPaire {
         /// Le `n-…` de son `--peer-key`, s'il en a un.
         pair: Option<Identifiant>,
+        /// Il demande aussi où joindre les membres (0.47.0, décision 110).
+        adresses: bool,
     },
     /// `GET /v1/racines` — l'identité et les locateurs des racines
     /// (décision 56). Sans exigence.
@@ -947,6 +949,9 @@ pub struct VoieVersLePair {
     /// Jusqu'où l'on a appliqué ce que le pair a écrit : le curseur que cette
     /// racine tient pour lui (`replication.md` §5.3).
     pub applique: u64,
+    /// Combien d'ouvertures de la voie sortante ont échoué de suite — zéro
+    /// dès qu'elle s'ouvre (0.47.0, décision 111).
+    pub echecs: u32,
 }
 
 /// L'état de la réplication, vu de cette racine (`replication.md` §8).
@@ -1343,6 +1348,9 @@ pub enum Trouvaille {
     Racines(alloc::vec::Vec<alloc::vec::Vec<u8>>),
     /// L'annuaire d'un membre et ses membres acceptés (0.36.0, décision 70).
     Paire(asl_api::annuaire::PaireRendue),
+    /// La paire **et où joindre ses membres**, déjà encodée (0.47.0,
+    /// décision 110).
+    PaireAdressee(alloc::vec::Vec<u8>),
     /// De quoi décider d'un jeton d'écho, et le jeton (décision 91).
     JetonEcho(alloc::boxed::Box<JetonRassemble>),
 }
@@ -2025,6 +2033,7 @@ pub fn besoin<'a>(session: &Session, tete: &RequestHead<'a>, corps: &'a [u8]) ->
         Ressource::FederationPaire => match asl_api::annuaire::DeclarationDePair::decoder(corps) {
             Ok(declaration) => Besoin::DeclarerPaire {
                 pair: declaration.pair,
+                adresses: declaration.adresses,
             },
             Err(_) => Besoin::Deja(StatusCode::BAD_REQUEST),
         },
@@ -3115,6 +3124,7 @@ pub fn repondre<'o>(
                     sortie,
                 )
             }
+            Trouvaille::PaireAdressee(corps) => composer(StatusCode::OK, JSON_MEDIA, corps, sortie),
             _ => composer(
                 StatusCode::NOT_FOUND,
                 PROBLEME_MEDIA,
@@ -3616,8 +3626,8 @@ const REPLICATION_CORPS_MAX: usize = 200;
 /// # DEUX FORMES, ET LE MOT `voie` DIT LAQUELLE
 ///
 /// Avec un pair :
-/// `{"pair":"n-…","voie":"ouverte","compteur":4812,"ecrit":4801,"applique":4790}`
-/// — `voie` vaut `ouverte` ou `coupée`. Sans pair :
+/// `{"pair":"n-…","voie":"ouverte","compteur":4812,"ecrit":4801,"applique":4790,"echecs":0}`
+/// — `echecs` depuis 0.47.0 (décision 111) — `voie` vaut `ouverte` ou `coupée`. Sans pair :
 /// `{"voie":"seule","compteur":4812,"ecrit":4801}`, et **ni `pair` ni
 /// `applique`** : il n'y a personne dont on applique quoi que ce soit, et un
 /// champ nul aurait l'air d'une valeur. Un lecteur regarde `voie` d'abord ;
@@ -3648,6 +3658,10 @@ fn rendre_la_replication(etat: EtatDeLaReplication, sortie: &mut [u8]) -> Repons
             corps.pousser_un_nombre(etat.ecrit);
             corps.pousser(br#","applique":"#);
             corps.pousser_un_nombre(voie.applique);
+            // **APRÈS `applique`** (décision 111) : un lecteur d'hier ne le
+            // lit pas et ne remarque rien.
+            corps.pousser(br#","echecs":"#);
+            corps.pousser_un_nombre(u64::from(voie.echecs));
             corps.pousser(b"}");
         }
         None => {
@@ -7101,6 +7115,7 @@ mod creations {
                     pair,
                     ouverte: true,
                     applique: 4790,
+                    echecs: 0,
                 }),
             }),
         );
@@ -7108,7 +7123,7 @@ mod creations {
         assert_eq!(
             rendu,
             alloc::format!(
-                r#"{{"pair":"{}","voie":"ouverte","compteur":4812,"ecrit":4801,"applique":4790}}"#,
+                r#"{{"pair":"{}","voie":"ouverte","compteur":4812,"ecrit":4801,"applique":4790,"echecs":0}}"#,
                 pair.texte().as_str()
             )
             .into_bytes()
@@ -7124,13 +7139,14 @@ mod creations {
                     pair,
                     ouverte: false,
                     applique: 0,
+                    echecs: 12,
                 }),
             }),
         );
         assert_eq!(
             rendu,
             alloc::format!(
-                r#"{{"pair":"{}","voie":"coupée","compteur":4812,"ecrit":0,"applique":0}}"#,
+                r#"{{"pair":"{}","voie":"coupée","compteur":4812,"ecrit":0,"applique":0,"echecs":12}}"#,
                 pair.texte().as_str()
             )
             .into_bytes()
@@ -7160,6 +7176,7 @@ mod creations {
                     pair,
                     ouverte: true,
                     applique: u64::MAX,
+                    echecs: u32::MAX,
                 }),
             }),
         );
@@ -10192,10 +10209,28 @@ mod voie_de_l_annuaire_local {
         let n = Identifiant::depuis_entropie(asl_id::Genre::Annuaire, [0x44; 16]);
         let corps = alloc::format!(r#"{{"pair":"{}"}}"#, n.texte());
         let quoi = besoin(&session, &declarer, corps.as_bytes());
-        assert_eq!(quoi, Besoin::DeclarerPaire { pair: Some(n) });
+        assert_eq!(
+            quoi,
+            Besoin::DeclarerPaire {
+                pair: Some(n),
+                adresses: false
+            }
+        );
         assert_eq!(
             besoin(&session, &declarer, br#"{"pair":null}"#),
-            Besoin::DeclarerPaire { pair: None }
+            Besoin::DeclarerPaire {
+                pair: None,
+                adresses: false
+            }
+        );
+        // **DÉCISION 110** : un membre réglé par identité demande où joindre.
+        let adressee = alloc::format!(r#"{{"pair":"{}","adresses":true}}"#, n.texte());
+        assert_eq!(
+            besoin(&session, &declarer, adressee.as_bytes()),
+            Besoin::DeclarerPaire {
+                pair: Some(n),
+                adresses: true
+            }
         );
         assert_eq!(
             besoin(&session, &declarer, br#"{"pair":"m-rien"}"#),

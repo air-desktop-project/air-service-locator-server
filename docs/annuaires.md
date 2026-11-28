@@ -448,6 +448,102 @@ reçu **par cette racine** — l'état vivant ne se réplique pas entre racines,
 chacune tranche avec ce qu'elle reçoit. Un membre qui se tait ne fait tomber
 que ce que lui seul disait.
 
+### Quand le préfixe de la box change (décisions 110 et 111)
+
+**Le constat (2026-11-28).** La Livebox de la maison a changé de préfixe
+IPv6 vers le 12 novembre. Les localisateurs détectés (décision 64) ont suivi en dix
+secondes, mais trois choses écrites à la main portaient l'ancien préfixe et
+ont tout coupé, **seize jours sans un mot** :
+
+1. les règles ufw qui ouvraient l'annuaire local (6630/udp) et les échos
+   (6631–6639/udp) **au seul préfixe du réseau local** — la décision 105
+   prescrivait pourtant `from any` ;
+2. **les deux `--peer` de la paire** (des adresses globales sous l'ancien préfixe) : speedy
+   et helium se rappelaient sans fin à des adresses mortes — 40 227 reprises
+   au journal de speedy, chacune sur une ligne ordinaire ;
+3. et, en conséquence, **la boucle du renvoi** : les racines tenaient chaque
+   membre pour vivant (sa voie vers elles était ouverte, décision 74), et
+   renvoyaient donc par `421` chaque écho de la maison vers une paire que le
+   pare-feu rendait muette ; l'écho revenait aux racines (« un seul saut »),
+   qui le renvoyaient au même endroit. Aucun bail n'a tenu, et l'application
+   disait seulement « parti ».
+
+La réparation du jour (règles `from any`, `--peer` sur les adresses ULA) n'est
+pas une solution : **résister au changement de préfixe est la raison d'être
+de ce service** (Thierry). D'où les deux décisions qui suivent.
+
+**Décidé (2026-11-28, Thierry ; décision 110) : `--peer` peut ne dire que
+l'IDENTITÉ de l'autre membre.** `--peer n-…` (sans `hôte:port`), toujours
+avec `--peer-key`, et seulement chez un annuaire **local** (il faut
+`--federation`) :
+
+- **L'identité dite doit être celle de `--peer-key`** — sinon on chercherait
+  l'un et l'on croirait l'autre ; le démarrage le refuse.
+- **L'adresse se demande aux racines**, sur la voie de fédération qu'on tient
+  déjà : `PUT /v1/federation/paire` porte `"adresses":true`, et la réponse
+  ajoute à la paire (décision 70) deux tableaux de même longueur,
+  `"adresses":[…]` et `"identites":[…]` — pour chaque membre accepté, ses
+  locateurs publiés ou, à défaut, son adresse déclarée : **la source du
+  `421`** (décision 57), huit au plus. Le membre ne garde que celles de **son**
+  pair, et ne vide pas ce qu'il savait sur une réponse sans adresse.
+- **C'est relu à chaque tour de paire** (la cadence de la fédération), et le
+  tireur essaie à chaque session les adresses dites, dans l'ordre, jusqu'à la
+  première qui s'ouvre. Quand le préfixe change, l'autre membre republie son
+  localisateur détecté (décision 64), les racines le rendent, et la session
+  suivante y va. **Aucune adresse ne vieillit dans une configuration.**
+- **La clé seule dit qu'on parle au bon pair** (décisions 53, 58) : une
+  adresse dite par une racine n'est qu'un endroit où essayer. Une racine qui
+  mentirait sur l'adresse ne ferait qu'empêcher la voie — ce qu'elle peut
+  déjà, en refusant de servir.
+- **Compatibilité** : le drapeau n'est écrit que s'il est vrai, et une racine
+  d'avant la 0.47.0 le refuse (`400`) ; le membre le dit et redemande la paire
+  sans lui — la paire se juge encore, l'adresse ne vient pas. **Les racines se
+  mettent à jour d'abord.** `--peer hôte:port` reste permis, et parle comme
+  hier. Entre deux racines, `--peer` dit toujours une adresse.
+
+**Décidé (2026-11-28, Thierry ; décision 111) : une voie qui ne s'ouvre pas
+N fois de suite se SIGNALE.** Pour la voie entre membres (le tireur) :
+
+- les **dix** premières ouvertures manquées de suite se disent chacune, comme
+  aujourd'hui ; à la dixième, une ligne **`ALERTE :`** dit depuis combien
+  d'essais et de minutes, la dernière faute, et quoi vérifier (le pair tourne,
+  son pare-feu laisse passer l'UDP de l'annuaire, où il se joint) ; puis
+  **une ALERTE toutes les dix minutes**, et plus rien entre deux — fini les
+  quarante mille lignes ; à l'ouverture, une ligne **`RÉTABLIE`** dit après
+  combien d'échecs ;
+- une voie qui s'est ouverte puis rompue n'est pas un échec d'ouverture : elle
+  remet le compte à zéro ;
+- **`GET /v1/replication` rend le compte**, `"echecs":N`, après `applique` —
+  un lecteur d'hier ne le lit pas. C'est ce qu'un écran peut montrer (« la
+  paire ne se joint plus depuis N essais ») au lieu de rien.
+
+Le même principe s'applique à l'écho (dépôt client) : un écho que les racines
+renvoient vers un annuaire local muet le dit en `ALERTE` au lieu de boucler en
+silence, et recule entre deux tours.
+
+**QUESTION OUVERTE — tenir le bail aux racines quand l'annuaire local se tait.**
+Casser la boucle du renvoi pour de bon demanderait qu'un écho (ou `asl
+announce`) dont l'annuaire local ne répond pas **tienne son bail directement
+à une racine**, le temps que l'annuaire revienne. **Ce n'est pas tranché, parce
+que cela touche l'autorité par domaine (§2 bis)** : l'annuaire local fait
+autorité sur les services des domaines qu'il héberge, c'est lui qui frappe
+leurs `s-…`, et C11 refuse aux racines d'affirmer ce qui est à lui. Les pistes,
+à trancher par Thierry :
+
+- **(α)** la racine accepte un bail direct marqué « renvoi non suivi :
+  annuaire local muet », **en secours seulement** : l'état vivant y est tenu
+  sous la responsabilité de la racine, jamais réécrit dans l'annuaire local,
+  et le bail est rendu à l'annuaire local dès qu'il se rejoint — au prix d'une
+  double tenue à départager (`s-…` frappés de deux côtés, la piste A de
+  l'identifiant dérivé le règle) ;
+- **(β)** le domaine le permet ou non : un réglage du propriétaire, « repli
+  aux racines permis », que la racine lit avant d'accepter — l'autorité reste
+  au domaine ;
+- **(γ)** pas de bail direct : la racine ne renvoie qu'à un annuaire local
+  dont un membre a **prouvé** qu'il est joignable du réseau des daemons (une
+  sonde faite par un daemon renvoyé, et rapportée) — plus lent à construire,
+  sans toucher à l'autorité.
+
 ### L'identifiant d'un service dans une paire — un défaut constaté, et les pistes
 
 **Proposé le 2026-09-28, décidé le même jour (Thierry ; décisions 65

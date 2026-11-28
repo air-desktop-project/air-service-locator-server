@@ -860,7 +860,7 @@ impl Service<'_> {
             Besoin::MachinesFederees { apres } => self.rassembler_les_machines_federees(*apres),
             Besoin::EtatFedere { entrees } => self.ranger_un_etat_federe(entrees),
             Besoin::PublierLocateurs { corps } => self.publier_mes_locateurs(corps),
-            Besoin::DeclarerPaire { pair } => self.declarer_ma_paire(*pair),
+            Besoin::DeclarerPaire { pair, adresses } => self.declarer_ma_paire(*pair, *adresses),
             // **LA LISTE EMBARQUÉE, TELLE QUELLE** (décision 56) : la clé
             // voyage avec l'identifiant, et c'est la connexion vérifiée par
             // clé qui la signe.
@@ -1151,6 +1151,7 @@ impl Service<'_> {
                         pair,
                         ouverte: self.voie.etat.is_some_and(EtatDeLaVoie::ouverte),
                         applique: self.entrepot.curseur(pair).unwrap_or(0),
+                        echecs: self.voie.etat.map_or(0, EtatDeLaVoie::echecs),
                     }),
                 }),
                 Err(_) => Trouvaille::Rien,
