@@ -19,7 +19,7 @@ l'annuaire vers un daemon qui n'a rien demandé depuis un moment.
 python3 repondeur.py
 
 # sur la machine qu'on éprouve
-python3 sondeur.py nitrogen.air-desktop.org --famille 4 --delais 16,18,20,22,24,26,28,30
+python3 sondeur.py nitrogen.air-desktop.org --family 4 --delays 16,18,20,22,24,26,28,30
 ```
 
 Le sondeur demande à être rappelé dans N secondes, puis **se tait**. Une seule

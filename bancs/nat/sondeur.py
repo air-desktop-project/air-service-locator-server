@@ -14,7 +14,7 @@ banc dure le plus long des délais au lieu de leur somme.
 USAGE
 =====
 
-    python3 sondeur.py <hôte> [--port 16630] [--delais 15,30,45,...] [--famille 4|6]
+    python3 sondeur.py <hôte> [--port 16630] [--delays 15,30,45,...] [--family 4|6]
 """
 
 import argparse
@@ -32,30 +32,30 @@ def main():
     analyseur = argparse.ArgumentParser(description=__doc__)
     analyseur.add_argument("hote")
     analyseur.add_argument("--port", type=int, default=16630)
-    analyseur.add_argument("--delais", default="15,30,45,60,90,120,180,240,300")
-    analyseur.add_argument("--famille", choices=("4", "6"), default="6")
+    analyseur.add_argument("--delays", default="15,30,45,60,90,120,180,240,300")
+    analyseur.add_argument("--family", choices=("4", "6"), default="6")
     analyseur.add_argument(
-        "--sans-echauffement",
+        "--no-warmup",
         action="store_true",
         help="ne pas établir le flux avant de se taire (cas pessimiste)",
     )
     analyseur.add_argument(
-        "--marge",
+        "--margin",
         type=int,
         default=20,
         help="secondes d'attente au-delà du plus long délai",
     )
     args = analyseur.parse_args()
 
-    famille = socket.AF_INET6 if args.famille == "6" else socket.AF_INET
+    famille = socket.AF_INET6 if args.family == "6" else socket.AF_INET
     infos = socket.getaddrinfo(args.hote, args.port, famille, socket.SOCK_DGRAM)
     cible = infos[0][4]
-    delais = [int(x) for x in args.delais.split(",")]
+    delais = [int(x) for x in args.delays.split(",")]
 
-    dire(f"cible {cible[0]}:{cible[1]} en IPv{args.famille}")
+    dire(f"cible {cible[0]}:{cible[1]} en IPv{args.family}")
     dire(f"délais : {', '.join(str(d) for d in delais)} s")
 
-    if args.sans_echauffement:
+    if args.no_warmup:
         dire("SANS échauffement : le flux n'aura jamais rien reçu (cas pessimiste)")
     else:
         dire("échauffement : un aller-retour d'abord, pour que le flux soit ÉTABLI")
@@ -69,7 +69,7 @@ def main():
         # n'a jamais rien reçu d'un flux établi, et leur donne des durées de vie
         # très différentes. Une connexion QUIC est bidirectionnelle dès la
         # poignée de main : c'est le second cas qui décrit notre produit.
-        if not args.sans_echauffement:
+        if not args.no_warmup:
             prise.sendto(f"ECHO {etiquette}".encode(), cible)
             prise.settimeout(3)
             try:
@@ -86,7 +86,7 @@ def main():
     dire("silence — on attend les rappels")
 
     recus = {}
-    fin = time.monotonic() + max(delais) + args.marge
+    fin = time.monotonic() + max(delais) + args.margin
     while time.monotonic() < fin and len(recus) < len(prises):
         reste = fin - time.monotonic()
         prets, _, _ = select.select([p[0] for p in prises.values()], [], [], min(reste, 5))
