@@ -242,7 +242,14 @@ pub struct DomaineRendu<'a> {
     /// qu'on possède ; ce champ dit aux applications ce qu'il n'accepte pas —
     /// être confié à un annuaire local, être supprimé.
     pub sorte: Option<&'a str>,
+    /// **Le repli aux racines est permis** (0.52.0, décision 113) : rendu
+    /// `"roots_fallback":"allowed"` après `heberge_par`, et absent sinon —
+    /// une chaîne et non un booléen, pour la même raison que `sorte`.
+    pub repli_aux_racines: bool,
 }
+
+/// La valeur rendue du repli aux racines permis (décision 113).
+pub const REPLI_PERMIS: &str = "allowed";
 
 /// La sorte du domaine racine, dans `GET /v1/domaines` et
 /// `GET /v1/domaines/{d}` : `"sorte":"racine"`. **Une chaîne, et non un
@@ -292,7 +299,13 @@ impl DomaineRendu<'_> {
             Some(annuaire) => ecrivain.pousser(annuaire.texte().as_str().as_bytes()),
             None => ecrivain.pousser(HEBERGE_PAR_LES_RACINES.as_bytes()),
         }
-        ecrivain.pousser(b"\",\"droits\":[");
+        ecrivain.pousser(b"\"");
+        if self.repli_aux_racines {
+            ecrivain.pousser(b",\"roots_fallback\":\"");
+            ecrivain.pousser(REPLI_PERMIS.as_bytes());
+            ecrivain.pousser(b"\"");
+        }
+        ecrivain.pousser(b",\"droits\":[");
         for (rang, droit) in self.droits.iter().enumerate() {
             if rang > 0 {
                 ecrivain.pousser(b",");

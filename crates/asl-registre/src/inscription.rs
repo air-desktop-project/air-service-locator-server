@@ -431,6 +431,15 @@ pub const HEBERGEMENT_OCTETS: usize =
 /// Il ne VAUT que si l'annuaire nommé est accepté, vivant, et appartient au
 /// propriétaire du domaine (décision 48) : c'est la lecture qui le dit, et un
 /// hébergement qui ne vaut plus se lit « racines » sans rien réécrire.
+///
+/// **Le repli aux racines** (0.52.0, décision 113) est un réglage du même
+/// geste : le propriétaire permet qu'une machine du domaine tienne son bail
+/// aux racines quand l'annuaire local ne lui répond pas. Il se range dans
+/// l'octet d'étiquette, sans un octet de plus : `0` les racines, `1`
+/// l'annuaire, **`3` l'annuaire et le repli** — `2`, un repli sans annuaire,
+/// n'a pas de sens et se refuse. Un hébergement d'avant la 0.52.0 se relit
+/// donc tel quel, sans reprise ; une racine d'avant refuse le `3` — les
+/// racines se mettent à jour ensemble.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hebergement {
     /// D'où vient cet enregistrement.
@@ -439,7 +448,13 @@ pub struct Hebergement {
     pub estampille: Estampille,
     /// L'annuaire — son titulaire —, ou rien : les racines.
     pub annuaire: Option<Identifiant>,
+    /// Le repli aux racines est-il permis (`roots_fallback`, décision 113) ?
+    /// Sans annuaire, il ne s'écrit pas : il n'y a rien à replier.
+    pub repli_aux_racines: bool,
 }
+
+/// L'étiquette d'un hébergement avec annuaire ET repli (décision 113).
+const ETIQUETTE_AVEC_REPLI: u8 = 3;
 
 impl Hebergement {
     /// Écrit cet hébergement.
@@ -455,7 +470,14 @@ impl Hebergement {
         );
         if let Some(annuaire) = self.annuaire {
             let reste = sortie.get_mut(apres_estampille..).unwrap_or_default();
-            poser_un(reste, 1);
+            poser_un(
+                reste,
+                if self.repli_aux_racines {
+                    ETIQUETTE_AVEC_REPLI
+                } else {
+                    1
+                },
+            );
             ecrire_identifiant(annuaire, reste.get_mut(1..).unwrap_or_default());
         }
     }
@@ -473,14 +495,23 @@ impl Hebergement {
                 .get(PROVENANCE_OCTETS..apres_estampille)
                 .unwrap_or_default(),
         )?;
-        let annuaire = lire_une_option(
-            octets.get(apres_estampille..).unwrap_or_default(),
-            Genre::Annuaire,
-        )?;
+        // **LE `3` EST UN `1` QUI PERMET LE REPLI** (décision 113) : on le
+        // relit comme un `1`, et le reste de la grammaire est celle d'hier.
+        let zone = octets.get(apres_estampille..).unwrap_or_default();
+        let repli_aux_racines = zone.first() == Some(&ETIQUETTE_AVEC_REPLI);
+        let mut relue = [0_u8; 1 + IDENTIFIANT_OCTETS];
+        for (place, octet) in relue.iter_mut().zip(zone) {
+            *place = *octet;
+        }
+        if repli_aux_racines && let Some(etiquette) = relue.first_mut() {
+            *etiquette = 1;
+        }
+        let annuaire = lire_une_option(&relue, Genre::Annuaire)?;
         Ok(Self {
             provenance,
             estampille,
             annuaire,
+            repli_aux_racines,
         })
     }
 }
@@ -817,16 +848,43 @@ mod tests {
 
     #[test]
     fn un_hebergement_fait_l_aller_retour() {
-        for annuaire in [None, Some(un(Genre::Annuaire, 8))] {
+        for (annuaire, repli_aux_racines) in [
+            (None, false),
+            (Some(un(Genre::Annuaire, 8)), false),
+            (Some(un(Genre::Annuaire, 8)), true),
+        ] {
             let heberge = Hebergement {
                 provenance: Provenance::Ici,
                 estampille: e(7),
                 annuaire,
+                repli_aux_racines,
             };
             let mut octets = [0_u8; HEBERGEMENT_OCTETS];
             heberge.ecrire(&mut octets);
             assert_eq!(Hebergement::lire(&octets), Ok(heberge));
+            // **`3` POUR LE REPLI, `1` SANS** (décision 113) : l'octet d'hier.
+            assert_eq!(
+                octets[HEBERGEMENT_OCTETS - 1 - IDENTIFIANT_OCTETS],
+                match (annuaire, repli_aux_racines) {
+                    (None, _) => 0,
+                    (Some(_), false) => 1,
+                    (Some(_), true) => 3,
+                }
+            );
         }
+        // Un repli sans annuaire ne s'écrit pas : il n'y a rien à replier.
+        let sans = Hebergement {
+            provenance: Provenance::Ici,
+            estampille: e(7),
+            annuaire: None,
+            repli_aux_racines: true,
+        };
+        let mut octets = [0_u8; HEBERGEMENT_OCTETS];
+        sans.ecrire(&mut octets);
+        assert_eq!(
+            Hebergement::lire(&octets).map(|lu| lu.repli_aux_racines),
+            Ok(false)
+        );
         let mut provenance = [0_u8; HEBERGEMENT_OCTETS];
         provenance[0] = 9;
         assert!(Hebergement::lire(&provenance).is_err());
@@ -834,6 +892,7 @@ mod tests {
             provenance: Provenance::Ici,
             estampille: e(7),
             annuaire: None,
+            repli_aux_racines: false,
         };
         let mut octets = [0_u8; HEBERGEMENT_OCTETS];
         heberge.ecrire(&mut octets);

@@ -189,6 +189,34 @@ fn demarrer() -> Result<(), Box<dyn std::error::Error>> {
         .as_ref()
         .map(|pair| identite::lire_publique(&pair.cle))
         .transpose()?;
+    // **`--peer <n-…>` : L'ADRESSE VIENT DES RACINES** (décision 110). Il
+    // faut donc des racines à qui la demander, et l'identité dite doit être
+    // celle de la clé — sinon on chercherait l'un et l'on croirait l'autre.
+    let adresses_du_pair = match (reglages.pair.as_ref(), &cle_du_pair) {
+        (Some(pair), Some(cle)) => match pair.identite() {
+            Some(dite) => {
+                if reglages.federation.is_none() {
+                    return Err(
+                        "--peer <n-…> ne vaut que pour un annuaire LOCAL : l'adresse du pair se \
+                         demande aux racines (--federation) ; entre racines, --peer dit une \
+                         adresse"
+                            .into(),
+                    );
+                }
+                if dite != asl_cle::identifiant_de_racine(cle) {
+                    return Err(format!(
+                        "--peer {dite} n'est pas l'identité de --peer-key ({}) : on chercherait \
+                         l'un et l'on croirait l'autre",
+                        asl_cle::identifiant_de_racine(cle)
+                    )
+                    .into());
+                }
+                Some(Arc::new(asl_loop_tokio::AdressesDuPair::inconnues()))
+            }
+            None => None,
+        },
+        _ => None,
+    };
     // **LA CLÉ DE L'EXPLOITANT SE LIT ICI, COMME CELLE DU PAIR** : un fichier
     // absent ou mal formé doit se dire avant d'avoir verrouillé une base. Sa
     // partie PRIVÉE ne vient jamais sur le banc (`protocole.md` §2.2).
@@ -336,6 +364,11 @@ fn demarrer() -> Result<(), Box<dyn std::error::Error>> {
             ),
         }
         match (&reglages.pair, &cle_du_pair) {
+            (Some(pair), Some(cle)) if pair.identite().is_some() => eprintln!(
+                "asl-server : pair {} — réglé par identité : son adresse est demandée aux \
+                 racines à chaque tour, et suit le préfixe (décision 110).",
+                asl_cle::identifiant_de_racine(cle),
+            ),
             (Some(pair), Some(cle)) => eprintln!(
                 "asl-server : pair {} à {} — il tire d'ici, et l'on tire chez lui \
                  (docs/replication.md §2.1).",
@@ -508,6 +541,7 @@ fn demarrer() -> Result<(), Box<dyn std::error::Error>> {
                 let tireur = Tireur {
                     entrepot: Arc::clone(&entrepot),
                     adresse: pair.adresse.clone(),
+                    adresses_du_pair: adresses_du_pair.clone(),
                     // **LE PAIR EST CRU PAR SA CLÉ, ET PAR RIEN D'AUTRE**
                     // (décisions 53, 58).
                     confiance: Confiance::par_identite(&[
@@ -623,6 +657,7 @@ fn demarrer() -> Result<(), Box<dyn std::error::Error>> {
                     pair: cle_du_pair.as_ref().map(asl_cle::identifiant_de_racine),
                     paire: Arc::clone(&paire),
                     visite_ipv4,
+                    adresses_du_pair: adresses_du_pair.clone(),
                 };
                 federateurs.push(tokio::spawn(federateur.federer_sans_fin()));
             }

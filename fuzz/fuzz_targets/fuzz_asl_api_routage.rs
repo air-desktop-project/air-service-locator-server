@@ -64,6 +64,7 @@ const fn methode(brut: u8) -> Methode {
 fn chemin_de(ressource: &Ressource<'_>) -> String {
     match ressource {
         Ressource::Annonce => "/v1/annonce".to_owned(),
+        Ressource::AnnonceEnRepli => "/v1/annonce?fallback=roots".to_owned(),
         Ressource::Defi => "/v1/defi".to_owned(),
         Ressource::Poussees => "/v1/poussees".to_owned(),
         Ressource::Nouvelles => "/v1/nouvelles".to_owned(),

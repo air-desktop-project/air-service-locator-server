@@ -291,6 +291,10 @@ pub enum Besoin<'a> {
     /// le droit d'en faire » ; `asl_annuaire::Session::ouvrir` décide du reste,
     /// et `asl_auth::decider_annonce` de la permission.
     Annoncer,
+    /// La même annonce, **en repli aux racines** (0.52.0, décision 113) :
+    /// l'étage 3 la prend ici si le domaine de la machine le permet, et rend
+    /// le `421` sinon. Elle se compose comme [`Besoin::Annoncer`].
+    AnnoncerEnRepli,
     /// Où se trouve ce service, sur cette machine.
     ///
     /// **CE BESOIN EN CACHE QUATRE** : le demandeur (pour ses capacités et son
@@ -910,6 +914,8 @@ pub enum Besoin<'a> {
     DeclarerPaire {
         /// Le `n-…` de son `--peer-key`, s'il en a un.
         pair: Option<Identifiant>,
+        /// Il demande aussi où joindre les membres (0.52.0, décision 110).
+        adresses: bool,
     },
     /// `GET /v1/racines` — l'identité et les locateurs des racines
     /// (décision 56). Sans exigence.
@@ -934,6 +940,8 @@ pub enum Besoin<'a> {
         domaine: Identifiant,
         /// L'annuaire, ou rien : les racines.
         annuaire: Option<Identifiant>,
+        /// Le repli aux racines est-il permis (`roots_fallback`, décision 113) ?
+        repli_aux_racines: bool,
     },
 }
 
@@ -947,6 +955,9 @@ pub struct VoieVersLePair {
     /// Jusqu'où l'on a appliqué ce que le pair a écrit : le curseur que cette
     /// racine tient pour lui (`replication.md` §5.3).
     pub applique: u64,
+    /// Combien d'ouvertures de la voie sortante ont échoué de suite — zéro
+    /// dès qu'elle s'ouvre (0.52.0, décision 111).
+    pub echecs: u32,
 }
 
 /// L'état de la réplication, vu de cette racine (`replication.md` §8).
@@ -1343,6 +1354,9 @@ pub enum Trouvaille {
     Racines(alloc::vec::Vec<alloc::vec::Vec<u8>>),
     /// L'annuaire d'un membre et ses membres acceptés (0.36.0, décision 70).
     Paire(asl_api::annuaire::PaireRendue),
+    /// La paire **et où joindre ses membres**, déjà encodée (0.52.0,
+    /// décision 110).
+    PaireAdressee(alloc::vec::Vec<u8>),
     /// De quoi décider d'un jeton d'écho, et le jeton (décision 91).
     JetonEcho(alloc::boxed::Box<JetonRassemble>),
 }
@@ -1627,6 +1641,7 @@ pub const fn servie_par_un_annuaire_local(ressource: &Ressource<'_>) -> bool {
         ressource,
         Ressource::Defi
             | Ressource::Annonce
+            | Ressource::AnnonceEnRepli
             | Ressource::Poussees
             | Ressource::Vu
             | Ressource::Version
@@ -1774,7 +1789,7 @@ pub fn besoin<'a>(session: &Session, tete: &RequestHead<'a>, corps: &'a [u8]) ->
         // un seul point, en UDP, sinon `400` — la requête est bien formée en
         // JSON, mais elle dit de l'écho ce que l'écho n'est pas. Tout autre
         // défaut du message reste à l'étage 3, qui le refuse comme avant.
-        Ressource::Annonce => {
+        Ressource::Annonce | Ressource::AnnonceEnRepli => {
             let mut tampons = asl_proto::cadrage::Tampons::nouveaux();
             match asl_proto::Annonce::decoder(corps, &mut tampons) {
                 Ok(annonce)
@@ -1782,6 +1797,9 @@ pub fn besoin<'a>(session: &Session, tete: &RequestHead<'a>, corps: &'a [u8]) ->
                         && !asl_proto::forme_d_echo(annonce.points) =>
                 {
                     Besoin::Deja(StatusCode::BAD_REQUEST)
+                }
+                _ if matches!(resolu.ressource, Ressource::AnnonceEnRepli) => {
+                    Besoin::AnnoncerEnRepli
                 }
                 _ => Besoin::Annoncer,
             }
@@ -2025,6 +2043,7 @@ pub fn besoin<'a>(session: &Session, tete: &RequestHead<'a>, corps: &'a [u8]) ->
         Ressource::FederationPaire => match asl_api::annuaire::DeclarationDePair::decoder(corps) {
             Ok(declaration) => Besoin::DeclarerPaire {
                 pair: declaration.pair,
+                adresses: declaration.adresses,
             },
             Err(_) => Besoin::Deja(StatusCode::BAD_REQUEST),
         },
@@ -2052,11 +2071,13 @@ pub fn besoin<'a>(session: &Session, tete: &RequestHead<'a>, corps: &'a [u8]) ->
             asl_api::Methode::Delete => Besoin::ConfierDomaine {
                 domaine,
                 annuaire: None,
+                repli_aux_racines: false,
             },
             _ => match asl_api::annuaire::Hebergeur::decoder(corps) {
                 Ok(demande) => Besoin::ConfierDomaine {
                     domaine,
                     annuaire: Some(demande.annuaire),
+                    repli_aux_racines: demande.repli_aux_racines,
                 },
                 Err(_) => Besoin::Deja(StatusCode::BAD_REQUEST),
             },
@@ -2522,7 +2543,7 @@ pub fn repondre<'o>(
         }
         // **L'ANNONCE EST PRISE À L'ÉTAGE 3**, qui tient le vivier. Ici, on ne
         // fait qu'habiller ce qu'il rend.
-        Besoin::Annoncer => match trouvaille {
+        Besoin::Annoncer | Besoin::AnnoncerEnRepli => match trouvaille {
             Trouvaille::Annoncee(corps) => composer(StatusCode::OK, JSON_MEDIA, corps, sortie),
             // **`421`, ET NON UN REFUS** (`protocole.md` §3 ter, 0.28.0) : la
             // machine a le droit d'annoncer, mais pas ICI — son domaine est
@@ -3115,6 +3136,7 @@ pub fn repondre<'o>(
                     sortie,
                 )
             }
+            Trouvaille::PaireAdressee(corps) => composer(StatusCode::OK, JSON_MEDIA, corps, sortie),
             _ => composer(
                 StatusCode::NOT_FOUND,
                 PROBLEME_MEDIA,
@@ -3616,8 +3638,8 @@ const REPLICATION_CORPS_MAX: usize = 200;
 /// # DEUX FORMES, ET LE MOT `voie` DIT LAQUELLE
 ///
 /// Avec un pair :
-/// `{"pair":"n-…","voie":"ouverte","compteur":4812,"ecrit":4801,"applique":4790}`
-/// — `voie` vaut `ouverte` ou `coupée`. Sans pair :
+/// `{"pair":"n-…","voie":"ouverte","compteur":4812,"ecrit":4801,"applique":4790,"echecs":0}`
+/// — `echecs` depuis 0.52.0 (décision 111) — `voie` vaut `ouverte` ou `coupée`. Sans pair :
 /// `{"voie":"seule","compteur":4812,"ecrit":4801}`, et **ni `pair` ni
 /// `applique`** : il n'y a personne dont on applique quoi que ce soit, et un
 /// champ nul aurait l'air d'une valeur. Un lecteur regarde `voie` d'abord ;
@@ -3648,6 +3670,10 @@ fn rendre_la_replication(etat: EtatDeLaReplication, sortie: &mut [u8]) -> Repons
             corps.pousser_un_nombre(etat.ecrit);
             corps.pousser(br#","applique":"#);
             corps.pousser_un_nombre(voie.applique);
+            // **APRÈS `applique`** (décision 111) : un lecteur d'hier ne le
+            // lit pas et ne remarque rien.
+            corps.pousser(br#","echecs":"#);
+            corps.pousser_un_nombre(u64::from(voie.echecs));
             corps.pousser(b"}");
         }
         None => {
@@ -7101,6 +7127,7 @@ mod creations {
                     pair,
                     ouverte: true,
                     applique: 4790,
+                    echecs: 0,
                 }),
             }),
         );
@@ -7108,7 +7135,7 @@ mod creations {
         assert_eq!(
             rendu,
             alloc::format!(
-                r#"{{"pair":"{}","voie":"ouverte","compteur":4812,"ecrit":4801,"applique":4790}}"#,
+                r#"{{"pair":"{}","voie":"ouverte","compteur":4812,"ecrit":4801,"applique":4790,"echecs":0}}"#,
                 pair.texte().as_str()
             )
             .into_bytes()
@@ -7124,13 +7151,14 @@ mod creations {
                     pair,
                     ouverte: false,
                     applique: 0,
+                    echecs: 12,
                 }),
             }),
         );
         assert_eq!(
             rendu,
             alloc::format!(
-                r#"{{"pair":"{}","voie":"coupée","compteur":4812,"ecrit":0,"applique":0}}"#,
+                r#"{{"pair":"{}","voie":"coupée","compteur":4812,"ecrit":0,"applique":0,"echecs":12}}"#,
                 pair.texte().as_str()
             )
             .into_bytes()
@@ -7160,6 +7188,7 @@ mod creations {
                     pair,
                     ouverte: true,
                     applique: u64::MAX,
+                    echecs: u32::MAX,
                 }),
             }),
         );
@@ -9861,14 +9890,34 @@ mod annuaires_locaux {
             ),
             Besoin::ConfierDomaine {
                 domaine: d,
-                annuaire: Some(n)
+                annuaire: Some(n),
+                repli_aux_racines: false
+            }
+        );
+        // **DÉCISION 113** : le repli aux racines, dans le même geste.
+        let avec_repli = alloc::format!(
+            r#"{{"annuaire":"{}","roots_fallback":true}}"#,
+            n.texte().as_str()
+        );
+        assert_eq!(
+            lire(
+                &appareil,
+                b"PUT",
+                chemin_hebergeur.as_bytes(),
+                avec_repli.as_bytes()
+            ),
+            Besoin::ConfierDomaine {
+                domaine: d,
+                annuaire: Some(n),
+                repli_aux_racines: true
             }
         );
         assert_eq!(
             lire(&appareil, b"DELETE", chemin_hebergeur.as_bytes(), b""),
             Besoin::ConfierDomaine {
                 domaine: d,
-                annuaire: None
+                annuaire: None,
+                repli_aux_racines: false
             }
         );
         assert_eq!(
@@ -10029,6 +10078,7 @@ mod annuaires_locaux {
             Besoin::ConfierDomaine {
                 domaine: un(Genre::Domaine, 2),
                 annuaire: Some(n),
+                repli_aux_racines: false,
             },
         ] {
             assert_eq!(
@@ -10192,10 +10242,28 @@ mod voie_de_l_annuaire_local {
         let n = Identifiant::depuis_entropie(asl_id::Genre::Annuaire, [0x44; 16]);
         let corps = alloc::format!(r#"{{"pair":"{}"}}"#, n.texte());
         let quoi = besoin(&session, &declarer, corps.as_bytes());
-        assert_eq!(quoi, Besoin::DeclarerPaire { pair: Some(n) });
+        assert_eq!(
+            quoi,
+            Besoin::DeclarerPaire {
+                pair: Some(n),
+                adresses: false
+            }
+        );
         assert_eq!(
             besoin(&session, &declarer, br#"{"pair":null}"#),
-            Besoin::DeclarerPaire { pair: None }
+            Besoin::DeclarerPaire {
+                pair: None,
+                adresses: false
+            }
+        );
+        // **DÉCISION 110** : un membre réglé par identité demande où joindre.
+        let adressee = alloc::format!(r#"{{"pair":"{}","adresses":true}}"#, n.texte());
+        assert_eq!(
+            besoin(&session, &declarer, adressee.as_bytes()),
+            Besoin::DeclarerPaire {
+                pair: Some(n),
+                adresses: true
+            }
         );
         assert_eq!(
             besoin(&session, &declarer, br#"{"pair":"m-rien"}"#),
@@ -10225,6 +10293,18 @@ mod voie_de_l_annuaire_local {
         let mut sortie = [0_u8; 256];
         let reponse = repondre(&mut session, &quoi, &Trouvaille::Rien, None, &mut sortie);
         assert_eq!(reponse.status(), StatusCode::NOT_FOUND);
+        // **DÉCISION 110** : la paire adressée, déjà encodée, passe telle quelle.
+        let adressee = alloc::vec![b'{', b'}'];
+        let mut sortie = [0_u8; 512];
+        let reponse = repondre(
+            &mut session,
+            &quoi,
+            &Trouvaille::PaireAdressee(adressee),
+            None,
+            &mut sortie,
+        );
+        assert_eq!(reponse.status(), StatusCode::OK);
+        assert_eq!(reponse.body(), b"{}");
     }
 
     #[test]
@@ -10336,6 +10416,40 @@ mod voie_de_l_annuaire_local {
         assert_eq!(MAL_ADRESSEE.value(), 421);
         assert_eq!(champ(&reponse, b"content-type"), Some(JSON_MEDIA));
         assert_eq!(reponse.body(), corps);
+        // **DÉCISION 113** : l'annonce en repli se compose comme l'annonce —
+        // `421` si l'étage 3 la renvoie, `200` s'il la prend.
+        let en_repli = besoin(
+            &session,
+            &tete(b"POST", b"/v1/annonce?fallback=roots"),
+            b"{}",
+        );
+        assert_eq!(en_repli, Besoin::AnnoncerEnRepli);
+        let reponse = repondre(
+            &mut session,
+            &en_repli,
+            &Trouvaille::Ailleurs(corps.to_vec()),
+            None,
+            &mut sortie,
+        );
+        assert_eq!(reponse.status(), MAL_ADRESSEE);
+        let reponse = repondre(
+            &mut session,
+            &en_repli,
+            &Trouvaille::Annoncee(b"{}".to_vec()),
+            None,
+            &mut sortie,
+        );
+        assert_eq!(reponse.status(), StatusCode::OK);
+        // L'écho mal formé est refusé en repli comme ailleurs.
+        let echo = br#"{"machine":"m-x","service":"asl-echo","points":[]}"#;
+        let _ = besoin(
+            &session,
+            &tete(b"POST", b"/v1/annonce?fallback=roots"),
+            echo,
+        );
+        assert!(crate::servie_par_un_annuaire_local(
+            &asl_api::Ressource::AnnonceEnRepli
+        ));
     }
 
     /// **Décision 62** : un annuaire local ne sert que la preuve, l'annonce et

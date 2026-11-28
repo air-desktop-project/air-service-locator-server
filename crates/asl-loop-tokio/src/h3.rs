@@ -836,7 +836,7 @@ impl Service<'_> {
             // **LE NOM RÉSERVÉ D'ABORD** (0.38.0, décision 73) : personne
             // n'annonce `asl-directory`, ni ici ni chez un annuaire local.
             // `403`, le refus d'une annonce, et une ligne au journal.
-            Besoin::Annoncer => {
+            Besoin::Annoncer | Besoin::AnnoncerEnRepli => {
                 if let Some(qui) = self.annonce_reservee() {
                     (self.voie.journal)(&format!(
                         "annonce refusée : {qui} annonce « {} », un nom réservé — les racines \
@@ -845,11 +845,34 @@ impl Service<'_> {
                     ));
                     return Trouvaille::Refus;
                 }
-                match self
-                    .session
-                    .machine()
-                    .and_then(|qui| self.annonce_mal_adressee(qui))
-                {
+                let qui = self.session.machine();
+                match qui.and_then(|qui| self.annonce_mal_adressee(qui)) {
+                    // **LE REPLI AUX RACINES** (0.52.0, décision 113) : la
+                    // machine dit que l'annuaire local ne lui répond pas, et
+                    // son domaine le permet — le bail se tient ici, le temps
+                    // qu'il revienne. Sinon, le `421`, comme toujours.
+                    Some(_)
+                        if matches!(besoin, Besoin::AnnoncerEnRepli)
+                            && qui.is_some_and(|qui| self.repli_permis(qui)) =>
+                    {
+                        if let Some(qui) = qui {
+                            (self.voie.journal)(&format!(
+                                "repli aux racines : {qui} tient son bail ici — l'annuaire local de \
+                                 son domaine ne lui répond pas, et le domaine le permet \
+                                 (roots_fallback, décision 113)"
+                            ));
+                        }
+                        let Some(corps) = self.annoncer() else {
+                            return Trouvaille::Rien;
+                        };
+                        // **LA MARQUE DU REPLI** : c'est elle, et non la seule
+                        // présence au vivier, qui fait lire ce bail ici.
+                        let mut tampons = asl_proto::cadrage::TamponsReponse::nouveaux();
+                        if let Ok(lue) = asl_proto::Reponse::decoder(&corps, &mut tampons) {
+                            self.vivier.marquer_en_repli(lue.service);
+                        }
+                        Trouvaille::Annoncee(corps)
+                    }
                     Some(ailleurs) => Trouvaille::Ailleurs(ailleurs),
                     None => self
                         .annoncer()
@@ -860,7 +883,7 @@ impl Service<'_> {
             Besoin::MachinesFederees { apres } => self.rassembler_les_machines_federees(*apres),
             Besoin::EtatFedere { entrees } => self.ranger_un_etat_federe(entrees),
             Besoin::PublierLocateurs { corps } => self.publier_mes_locateurs(corps),
-            Besoin::DeclarerPaire { pair } => self.declarer_ma_paire(*pair),
+            Besoin::DeclarerPaire { pair, adresses } => self.declarer_ma_paire(*pair, *adresses),
             // **LA LISTE EMBARQUÉE, TELLE QUELLE** (décision 56) : la clé
             // voyage avec l'identifiant, et c'est la connexion vérifiée par
             // clé qui la signe.
@@ -1118,9 +1141,11 @@ impl Service<'_> {
             Besoin::DeciderInscription { membre, accepte } => {
                 self.decider_d_une_inscription(*membre, *accepte)
             }
-            Besoin::ConfierDomaine { domaine, annuaire } => {
-                self.confier_un_domaine(*domaine, *annuaire)
-            }
+            Besoin::ConfierDomaine {
+                domaine,
+                annuaire,
+                repli_aux_racines,
+            } => self.confier_un_domaine(*domaine, *annuaire, *repli_aux_racines),
 
             // ── LA VOIE ENTRE RACINES ───────────────────────────────────
             //
@@ -1151,6 +1176,7 @@ impl Service<'_> {
                         pair,
                         ouverte: self.voie.etat.is_some_and(EtatDeLaVoie::ouverte),
                         applique: self.entrepot.curseur(pair).unwrap_or(0),
+                        echecs: self.voie.etat.map_or(0, EtatDeLaVoie::echecs),
                     }),
                 }),
                 Err(_) => Trouvaille::Rien,
@@ -2572,7 +2598,11 @@ impl Service<'_> {
                 // (0.39.2) : une machine confiée ne s'annonce plus ici, et
                 // son vivier vide dirait « parti » ce que l'annuaire local
                 // voit vivant. Rien de rapporté : parti, motif inconnu.
+                // **UN BAIL TENU ICI EN REPLI L'EMPORTE** (décision 113) : le
+                // vivier de cette racine le voit vivant, l'état fédéré n'en
+                // sait rien.
                 if confiee
+                    && !self.bail_vivant_ici(quel)
                     && let Some(lue) = self.etat_federe.lire(
                         machine,
                         enregistre.nom.octets(),
@@ -2690,6 +2720,25 @@ impl Service<'_> {
         })
     }
 
+    /// **Cette racine tient-elle ce service EN REPLI ?** C'est ce qui fait
+    /// l'emporter son vivier sur l'état fédéré (décision 113). Une annonce
+    /// d'avant la confiance, ou dont la connexion est tombée, n'en dit rien.
+    fn bail_vivant_ici(&self, service: Identifiant) -> bool {
+        self.vivier.en_repli(service, instant())
+    }
+
+    /// Le domaine de cette machine permet-il le repli aux racines
+    /// (`roots_fallback`, décision 113) ? Seulement s'il est confié à un
+    /// annuaire local qui vaut.
+    fn repli_permis(&self, machine: Identifiant) -> bool {
+        self.entrepot
+            .domaine_de_machine(machine)
+            .ok()
+            .flatten()
+            .and_then(|domaine| self.entrepot.repli_aux_racines(domaine).ok())
+            .unwrap_or(false)
+    }
+
     /// Cette machine est-elle rangée dans un domaine confié à un annuaire
     /// local ? Alors ce qui vit d'elle, c'est l'état fédéré qui le dit — même
     /// pour un service dont cette racine tient la ligne (0.39.2).
@@ -2723,7 +2772,15 @@ impl Service<'_> {
             .voie
             .identite
             .map(|cle| asl_cle::identifiant_de_racine(&cle.publique()));
-        if self.confiee_a_un_annuaire_local(machine) {
+        // **UN ÉCHO EN REPLI ICI SE LIT COMME UN ÉCHO DES RACINES** (décision
+        // 113) : c'est cette racine qui tient son bail, et le sonde.
+        let en_repli = self
+            .entrepot
+            .service_par_nom(machine, asl_proto::NOM_ASL_ECHO)
+            .ok()
+            .flatten()
+            .is_some_and(|service| self.bail_vivant_ici(service));
+        if self.confiee_a_un_annuaire_local(machine) && !en_repli {
             let lue = self.etat_federe.lire(
                 machine,
                 asl_proto::NOM_ASL_ECHO.as_bytes(),
@@ -3183,17 +3240,23 @@ impl Service<'_> {
             // domaine a été confié. La ligne ne dit plus que l'IDENTITÉ ; ce
             // qui vit, et où, c'est l'annuaire local qui le rapporte — le
             // vivier des racines n'en tiendra plus rien (`421`).
-            Some(service) if self.confiee_a_un_annuaire_local(machine) => (
-                service,
-                self.etat_federe
-                    .lire(
-                        machine,
-                        nom.as_bytes(),
-                        maintenant(),
-                        self.expiration_federee_us,
-                    )
-                    .and_then(|lue| lue.reponse),
-            ),
+            // **SAUF UN BAIL TENU ICI EN REPLI** (décision 113) : alors c'est
+            // notre vivier qui le dit, comme pour toute machine.
+            Some(service)
+                if self.confiee_a_un_annuaire_local(machine) && !self.bail_vivant_ici(service) =>
+            {
+                (
+                    service,
+                    self.etat_federe
+                        .lire(
+                            machine,
+                            nom.as_bytes(),
+                            maintenant(),
+                            self.expiration_federee_us,
+                        )
+                        .and_then(|lue| lue.reponse),
+                )
+            }
             // **CE QUI EST ANNONCÉ, LU MAINTENANT ET RÉVÉLÉ PLUS TARD.** C'est
             // notre propre mémoire : la lire ne dit rien à personne. La RENDRE
             // est une décision, et elle se prend à l'étage 2, après

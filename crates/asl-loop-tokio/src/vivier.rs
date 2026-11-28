@@ -28,6 +28,12 @@ struct Vivante {
     session: Session,
     /// L'identifiant local de la connexion qui l'a faite.
     connexion: Vec<u8>,
+    /// **Tenue en repli aux racines** (0.52.0, décision 113) : la machine
+    /// est d'un domaine confié à un annuaire local, qui ne lui répondait pas.
+    /// C'est ce qui fait l'emporter ce vivier sur l'état fédéré — et non le
+    /// seul fait d'y être : une annonce d'avant la confiance, dont la
+    /// connexion n'est pas encore vue tombée, n'en dit rien.
+    en_repli: bool,
 }
 
 /// Toutes les annonces vivantes de cet annuaire.
@@ -56,8 +62,27 @@ impl Vivier {
             Vivante {
                 session,
                 connexion: connexion.to_vec(),
+                en_repli: false,
             },
         );
+    }
+
+    /// Marque l'annonce de ce service comme tenue en repli aux racines
+    /// (décision 113) ; rend `false` s'il n'y en a pas.
+    pub fn marquer_en_repli(&mut self, service: Identifiant) -> bool {
+        self.annonces
+            .get_mut(&clef(service))
+            .map(|vivante| vivante.en_repli = true)
+            .is_some()
+    }
+
+    /// Ce service est-il tenu ici **en repli**, et encore vivant à cet instant
+    /// (décision 113) ?
+    #[must_use]
+    pub fn en_repli(&self, service: Identifiant, maintenant: Instant) -> bool {
+        self.annonces.get(&clef(service)).is_some_and(|vivante| {
+            vivante.en_repli && !matches!(vivante.session.etat(maintenant), Etat::Parti { .. })
+        })
     }
 
     /// Déplace l'annonce rangée sous `perdant` sous `gagnant`, et rend `true`
@@ -280,6 +305,24 @@ mod tests {
         // l'annonce reste où elle était.
         assert!(!vivier.renommer(perdant, un(Genre::Machine, 3)));
         assert!(vivier.annonce(perdant).is_some());
+    }
+
+    #[test]
+    fn la_marque_du_repli_se_pose_et_tombe_avec_l_annonce() {
+        // **DÉCISION 113** : seule une annonce marquée est « en repli » ; une
+        // réannonce ordinaire efface la marque, et une annonce partie aussi.
+        let mut vivier = Vivier::nouveau();
+        let service = un(Genre::Service, 1);
+        let tot = Instant::depuis_millisecondes(2_000);
+        assert!(!vivier.marquer_en_repli(service));
+        vivier.poser(service, b"connexion-a", vivante(service));
+        assert!(!vivier.en_repli(service, tot));
+        assert!(vivier.marquer_en_repli(service));
+        assert!(vivier.en_repli(service, tot));
+        // Expirée — bien au-delà des 45 s du bail —, elle n'est plus en repli.
+        assert!(!vivier.en_repli(service, Instant::depuis_millisecondes(100_000)));
+        vivier.poser(service, b"connexion-b", vivante(service));
+        assert!(!vivier.en_repli(service, tot));
     }
 
     #[test]

@@ -6878,6 +6878,9 @@ struct AnnuaireLocal {
     locateurs: Arc<asl_loop_tokio::LocateursPublies>,
     /// Ce qu'il conclut de sa paire (décision 70).
     paire: Arc<asl_loop_tokio::PaireJugee>,
+    /// Où les racines disent que son pair se joint — tout membre réglé avec
+    /// un pair le demande ici, comme `--peer <n-…>` (décision 110).
+    adresses_du_pair: Option<Arc<asl_loop_tokio::AdressesDuPair>>,
 }
 
 /// Lève un annuaire local qui fédère vers cette racine, avec cette clé
@@ -6949,6 +6952,7 @@ async fn lever_un_annuaire_local_qui_sonde(
     let locateurs = Arc::new(asl_loop_tokio::LocateursPublies::fixes(
         locateurs.iter().map(|&texte| texte.to_owned()).collect(),
     ));
+    let adresses_du_pair = pair.map(|_| Arc::new(asl_loop_tokio::AdressesDuPair::inconnues()));
     let federateur = asl_loop_tokio::Federateur {
         entrepot: Arc::clone(&entrepot_local),
         adresse: format!("127.0.0.1:{}", vers.port()),
@@ -6966,6 +6970,7 @@ async fn lever_un_annuaire_local_qui_sonde(
         pair,
         paire: Arc::clone(&paire),
         visite_ipv4,
+        adresses_du_pair: adresses_du_pair.clone(),
     };
     AnnuaireLocal {
         adresse,
@@ -6977,10 +6982,27 @@ async fn lever_un_annuaire_local_qui_sonde(
         entrepot: entrepot_local,
         locateurs,
         paire,
+        adresses_du_pair,
     }
 }
 
 impl AnnuaireLocal {
+    /// Attend que les racines aient dit où joindre son pair (décision 110).
+    async fn attendre_l_adresse_du_pair(&self) -> Vec<String> {
+        let ou = self
+            .adresses_du_pair
+            .as_ref()
+            .expect("un membre réglé avec un pair");
+        for _ in 0..100_u32 {
+            let lues = ou.lire();
+            if !lues.is_empty() {
+                return lues;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("les racines n'ont pas dit où joindre le pair");
+    }
+
     /// Attend que les racines lui aient transmis cette machine.
     async fn attendre_la_machine(&self, machine: Identifiant) {
         for _ in 0..100_u32 {
@@ -8683,6 +8705,13 @@ async fn l_asl_directory_suit_les_voies_de_la_paire_et_voie_le_dit() {
             ),
         ],
         "chaque membre vivant, avec SON `n-…` : {corps}"
+    );
+    // **DÉCISION 110** : helium, réglé avec speedy pour pair, apprend des
+    // racines où le joindre — son locateur publié, et rien de son propre.
+    assert_eq!(
+        helium_local.attendre_l_adresse_du_pair().await,
+        vec!["[2001:db8::51]:6630".to_owned()],
+        "le pair se joint où il publie"
     );
     let liste = scene.mes_annuaires().await;
     for membre in [n_speedy, n_helium] {
@@ -10566,5 +10595,168 @@ async fn derriere_une_autre_box_la_racine_ne_sonde_pas_l_ipv4_et_le_dit() {
 
     drop(chez_speedy);
     speedy_local.arreter().await;
+    scene.arreter().await;
+}
+
+/// **Décision 113 — le repli aux racines.** Une machine d'un domaine confié à
+/// un annuaire local annonce `POST /v1/annonce?fallback=roots` : sans
+/// `roots_fallback`, le `421` comme toujours ; avec, la racine tient le bail,
+/// le dit au journal, et le service se trouve par elle — son vivier
+/// l'emporte sur l'état fédéré, qui n'en sait rien. L'annonce ordinaire est
+/// toujours renvoyée.
+#[tokio::test]
+async fn le_repli_aux_racines_tient_le_bail_si_le_domaine_le_permet() {
+    let mut scene = monter_une_scene_d_annuaire("repli-aux-racines").await;
+    let mut alice = std::mem::replace(
+        &mut scene.alice,
+        connecter(&scene.racine, scene.adresse).await,
+    );
+    let mut flux_alice = scene.flux_alice;
+    let (grenier, mut daemon, mut flux_d, _) = une_machine_prouvee(
+        &scene,
+        &mut alice,
+        &mut flux_alice,
+        br#"{"nom":"grenier","capacites":["annonce"]}"#,
+        0xD7,
+    )
+    .await;
+    let (_, mut portable, mut flux_p, _) = une_machine_prouvee(
+        &scene,
+        &mut alice,
+        &mut flux_alice,
+        br#"{"nom":"portable","capacites":["lecture"]}"#,
+        0xD8,
+    )
+    .await;
+    // Le grenier est rattaché au domaine confié à speedy.
+    assert_eq!(
+        poser_json(
+            &mut alice,
+            suivant(&mut flux_alice),
+            format!("/v1/machines/{}/domaine", grenier.texte()).as_bytes(),
+            format!("{{\"domaine\":\"{}\"}}", scene.domaine_a.texte()).as_bytes(),
+        )
+        .await,
+        b"204"
+    );
+    let annonce = format!(
+        r#"{{"machine":"{}","service":"depot","points":[{{"protocole":"tcp","port":49152}}]}}"#,
+        grenier.texte()
+    );
+
+    // ── SANS LE RÉGLAGE : LE `421`, MÊME EN REPLI ───────────────────────────
+    let (statut, corps) = poster(
+        &mut daemon,
+        suivant(&mut flux_d),
+        b"/v1/annonce?fallback=roots",
+        annonce.as_bytes(),
+        b"application/json",
+    )
+    .await;
+    assert_eq!(statut, b"421", "{}", String::from_utf8_lossy(&corps));
+
+    // ── LE PROPRIÉTAIRE LE PERMET, DANS LE MÊME GESTE QUE L'HÉBERGEMENT ─────
+    let chemin = format!("/v1/domaines/{}/hebergeur", scene.domaine_a.texte());
+    assert_eq!(
+        poser_json(
+            &mut alice,
+            suivant(&mut flux_alice),
+            chemin.as_bytes(),
+            format!(
+                "{{\"annuaire\":\"{}\",\"roots_fallback\":true}}",
+                scene.n_speedy.texte()
+            )
+            .as_bytes(),
+        )
+        .await,
+        b"204"
+    );
+    let (statut, domaine) = lire_json(
+        &mut alice,
+        suivant(&mut flux_alice),
+        format!("/v1/domaines/{}", scene.domaine_a.texte()).as_bytes(),
+    )
+    .await;
+    assert_eq!(statut, b"200", "{domaine}");
+    assert!(
+        domaine.contains(&format!(
+            "\"heberge_par\":\"{}\",\"roots_fallback\":\"allowed\"",
+            scene.n_speedy.texte()
+        )),
+        "{domaine}"
+    );
+
+    // ── L'ANNONCE ORDINAIRE EST TOUJOURS RENVOYÉE ───────────────────────────
+    let (statut, _) = poster(
+        &mut daemon,
+        suivant(&mut flux_d),
+        b"/v1/annonce",
+        annonce.as_bytes(),
+        b"application/json",
+    )
+    .await;
+    assert_eq!(statut, b"421");
+
+    // ── EN REPLI, LA RACINE TIENT LE BAIL, ET LE DIT ────────────────────────
+    let (statut, corps) = poster(
+        &mut daemon,
+        suivant(&mut flux_d),
+        b"/v1/annonce?fallback=roots",
+        annonce.as_bytes(),
+        b"application/json",
+    )
+    .await;
+    assert_eq!(statut, b"200", "{}", String::from_utf8_lossy(&corps));
+    assert!(
+        JOURNAL
+            .lock()
+            .expect("le journal n'est pas empoisonné")
+            .iter()
+            .any(|ligne| ligne.starts_with("repli aux racines : ")
+                && ligne.contains(grenier.texte().as_str())),
+        "la racine dit qu'elle tient un bail en repli"
+    );
+
+    // ── ET LE SERVICE SE TROUVE PAR ELLE : SON VIVIER L'EMPORTE ─────────────
+    let (_, trouve) = chercher_jusqu_a(
+        &mut portable,
+        &mut flux_p,
+        grenier,
+        b"200",
+        std::time::Duration::from_secs(5),
+    )
+    .await
+    .expect("le bail tenu en repli se résout par la racine");
+    assert!(trouve.contains("49152"), "{trouve}");
+    let (statut, services) = lire_json(
+        &mut portable,
+        suivant(&mut flux_p),
+        format!("/v1/machines/{}/services", grenier.texte()).as_bytes(),
+    )
+    .await;
+    assert!(
+        statut == b"200" && services.contains("\"etat\":\"annonce\""),
+        "{statut:?} {services}"
+    );
+
+    // ── RENDU AUX RACINES, LE DOMAINE N'A PLUS RIEN À REPLIER ───────────────
+    assert_eq!(
+        poser_json(
+            &mut alice,
+            suivant(&mut flux_alice),
+            chemin.as_bytes(),
+            format!("{{\"annuaire\":\"{}\"}}", scene.n_speedy.texte()).as_bytes(),
+        )
+        .await,
+        b"204"
+    );
+    assert!(
+        !scene
+            .entrepot
+            .repli_aux_racines(scene.domaine_a)
+            .expect("lisible"),
+        "réécrit sans le réglage, le repli n'est plus permis"
+    );
+    scene.alice = alice;
     scene.arreter().await;
 }

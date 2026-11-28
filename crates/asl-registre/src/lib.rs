@@ -6647,6 +6647,7 @@ mod tests {
                     provenance: Provenance::Ici,
                     estampille: e(17),
                     annuaire: Some(un(Genre::Annuaire, 4)),
+                    repli_aux_racines: true,
                 },
             },
             Operation::InscriptionLocateurs {

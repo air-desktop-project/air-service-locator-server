@@ -224,11 +224,22 @@ impl DecisionDInscription {
 // ── Confier un domaine ──────────────────────────────────────────────────────
 
 /// Le corps de `PUT /v1/domaines/{d}/hebergeur` : `{"annuaire": "n-…"}`.
+///
+/// **Depuis 0.52.0 (décision 113)**, le propriétaire peut y ajouter
+/// `"roots_fallback": true` : le **repli aux racines** — une machine du
+/// domaine tient alors son bail aux racines quand l'annuaire local ne lui
+/// répond pas. Absent, il vaut `false`, et le corps d'hier se lit comme hier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hebergeur {
     /// L'annuaire — son titulaire.
     pub annuaire: Identifiant,
+    /// Le repli aux racines est-il permis (décision 113) ?
+    pub repli_aux_racines: bool,
 }
+
+/// Le champ du repli aux racines (décision 113) — en anglais, comme tout nom
+/// de réglage nouveau.
+pub const CHAMP_REPLI_AUX_RACINES: &str = "roots_fallback";
 
 impl Hebergeur {
     /// Décode un hébergeur.
@@ -236,14 +247,40 @@ impl Hebergeur {
     /// # Erreurs
     ///
     /// Celles du cadrage, plus [`Erreur::IdentifiantInvalide`] quand ce n'est
-    /// pas un `n-…`.
+    /// pas un `n-…`, et [`Erreur::JsonAttendu`] quand `roots_fallback` n'est
+    /// ni `true` ni `false`.
     pub fn decoder(octets: &[u8]) -> Result<Self, Erreur> {
         let mut lecteur = ouvrir(octets, CHAMP_ANNUAIRE)?;
         let position = lecteur.position();
         let annuaire = Identifiant::analyser_genre(Genre::Annuaire, lecteur.chaine()?)
             .map_err(|_| Erreur::IdentifiantInvalide { position })?;
+        lecteur.sauter_blancs();
+        let mut repli_aux_racines = false;
+        if lecteur.regarder() == Some(b',') {
+            lecteur.avancer();
+            champ(&mut lecteur, CHAMP_REPLI_AUX_RACINES)?;
+            lecteur.sauter_blancs();
+            repli_aux_racines = lire_un_booleen(&mut lecteur)?;
+        }
         fermer(&mut lecteur)?;
-        Ok(Self { annuaire })
+        Ok(Self {
+            annuaire,
+            repli_aux_racines,
+        })
+    }
+}
+
+/// Lit `true` ou `false`.
+fn lire_un_booleen(lecteur: &mut Lecteur<'_>) -> Result<bool, Erreur> {
+    if lecteur.mot("true") {
+        Ok(true)
+    } else if lecteur.mot("false") {
+        Ok(false)
+    } else {
+        Err(Erreur::JsonAttendu {
+            position: lecteur.position(),
+            attendu: "true ou false",
+        })
     }
 }
 
@@ -760,11 +797,23 @@ impl EtatDeVoie {
 
 /// Le corps de `PUT /v1/federation/paire` : le pair qu'un membre a réglé,
 /// `{"pair":"n-…"}`, ou `{"pair":null}` sans `--peer`.
+///
+/// **Depuis 0.52.0 (décision 110)**, un membre dont le `--peer` est une
+/// identité seule demande aussi **où joindre** les membres de son annuaire :
+/// `{"pair":"n-…","adresses":true}`. Le drapeau n'est écrit que s'il est
+/// vrai : un membre réglé par adresse parle exactement comme hier, et une
+/// racine d'avant la 0.52.0 — dont le lecteur refuse une clé de plus — ne
+/// voit cette forme que d'un membre qui en a besoin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeclarationDePair {
     /// Le `n-…` que la clé de `--peer-key` donne, s'il y en a une.
     pub pair: Option<Identifiant>,
+    /// Le membre veut aussi les adresses des membres (décision 110).
+    pub adresses: bool,
 }
+
+/// Le champ qui demande les adresses des membres (décision 110).
+const CHAMP_ADRESSES: &str = "adresses";
 
 impl DeclarationDePair {
     /// Décode une déclaration.
@@ -785,8 +834,16 @@ impl DeclarationDePair {
                     .map_err(|_| Erreur::IdentifiantInvalide { position })?,
             )
         };
+        lecteur.sauter_blancs();
+        let mut adresses = false;
+        if lecteur.regarder() == Some(b',') {
+            lecteur.avancer();
+            champ(&mut lecteur, CHAMP_ADRESSES)?;
+            lecteur.sauter_blancs();
+            adresses = lire_un_booleen(&mut lecteur)?;
+        }
         fermer(&mut lecteur)?;
-        Ok(Self { pair })
+        Ok(Self { pair, adresses })
     }
 
     /// Encode la déclaration en JSON.
@@ -804,6 +861,9 @@ impl DeclarationDePair {
                 ecrivain.pousser(b"\"");
             }
             None => ecrivain.pousser(b"null"),
+        }
+        if self.adresses {
+            ecrivain.pousser(b",\"adresses\":true");
         }
         ecrivain.pousser(b"}");
         ecrivain.achever()
@@ -877,11 +937,20 @@ impl PaireRendue {
     /// pas un `n-…` ; [`Erreur::TropDElements`] au-delà de [`MEMBRES_MAX`].
     pub fn decoder(octets: &[u8]) -> Result<Self, Erreur> {
         let mut lecteur = ouvrir(octets, CHAMP_ANNUAIRE)?;
-        let annuaire = n_de(&mut lecteur)?;
+        let paire = Self::lire(&mut lecteur)?;
+        fermer(&mut lecteur)?;
+        Ok(paire)
+    }
+
+    /// Lit l'annuaire et ses membres, le lecteur placé après
+    /// `{"annuaire":` — ce que [`Self::decoder`] et [`Self::decoder_avec`]
+    /// partagent.
+    fn lire(lecteur: &mut Lecteur<'_>) -> Result<Self, Erreur> {
+        let annuaire = n_de(lecteur)?;
         lecteur.attendre(b',', "une virgule")?;
-        champ(&mut lecteur, "membres")?;
+        champ(lecteur, "membres")?;
         let mut textes = [""; MEMBRES_MAX];
-        let combien = tableau_de_chaines(&mut lecteur, &mut textes)?;
+        let combien = tableau_de_chaines(lecteur, &mut textes)?;
         let mut membres = [None; MEMBRES_MAX];
         for (place, texte) in membres.iter_mut().zip(textes.iter().take(combien)) {
             *place = Some(
@@ -892,8 +961,121 @@ impl PaireRendue {
                 })?,
             );
         }
-        fermer(&mut lecteur)?;
         Ok(Self { annuaire, membres })
+    }
+}
+
+/// Combien d'adresses une paire adressée porte, au plus : quatre locateurs
+/// par membre, deux membres (décisions 57 et 110).
+pub const ADRESSES_DE_PAIRE_MAX: usize = MEMBRES_MAX * LOCATEURS_MAX;
+
+/// Ce qu'une paire adressée peut occuper, encodée : la paire, puis huit
+/// adresses de la plus grande longueur admise et leurs identités.
+pub const PAIRE_ADRESSEE_CORPS_MAX: usize = 256 + ADRESSES_DE_PAIRE_MAX * (255 + 3 + 32);
+
+impl PaireRendue {
+    /// Encode la paire **avec où joindre ses membres** (0.52.0, décision 110) :
+    ///
+    /// ```jsonc
+    /// {"annuaire":"n-…","membres":["n-…","n-…"],
+    ///  "adresses":["[2001:db8::1]:6630", …],"identites":["n-…", …]}
+    /// ```
+    ///
+    /// Deux tableaux de même longueur : la `i`-ième adresse est celle du
+    /// membre `identites[i]` — la forme du `421` (décision 59), en tableaux
+    /// puisqu'aucun lecteur d'hier ne lit ce corps-ci.
+    ///
+    /// # Erreurs
+    ///
+    /// [`Erreur::TamponTropPetit`] si `sortie` ne suffit pas ;
+    /// [`Erreur::TropDElements`] au-delà de [`ADRESSES_DE_PAIRE_MAX`].
+    pub fn encoder_avec(
+        &self,
+        adresses: &[(&str, Identifiant)],
+        sortie: &mut [u8],
+    ) -> Result<usize, Erreur> {
+        if adresses.len() > ADRESSES_DE_PAIRE_MAX {
+            return Err(Erreur::TropDElements {
+                obtenu: adresses.len(),
+            });
+        }
+        let combien = self.encoder(sortie)?;
+        // On rouvre l'objet : `…]}` devient `…],"adresses":[…],"identites":[…]}`.
+        let ouvert = combien.saturating_sub(1);
+        // `ouvert` est dans le tampon : l'encodage vient d'y écrire `}`.
+        let reste = sortie.get_mut(ouvert..).unwrap_or_default();
+        let mut ecrivain = Ecrivain::nouveau(reste);
+        ecrivain.pousser(b",\"adresses\":[");
+        for (rang, (adresse, _)) in adresses.iter().enumerate() {
+            if rang > 0 {
+                ecrivain.pousser(b",");
+            }
+            ecrivain.pousser(b"\"");
+            ecrivain.pousser(adresse.as_bytes());
+            ecrivain.pousser(b"\"");
+        }
+        ecrivain.pousser(b"],\"identites\":[");
+        for (rang, (_, identite)) in adresses.iter().enumerate() {
+            if rang > 0 {
+                ecrivain.pousser(b",");
+            }
+            ecrivain.pousser(b"\"");
+            ecrivain.pousser(identite.texte().as_str().as_bytes());
+            ecrivain.pousser(b"\"");
+        }
+        ecrivain.pousser(b"]}");
+        Ok(ouvert.saturating_add(ecrivain.achever()?))
+    }
+
+    /// Décode une paire, **adressée ou non** (décision 110) : les adresses
+    /// vont dans `places`, et l'on rend combien il y en a — zéro pour la
+    /// forme d'avant la 0.52.0.
+    ///
+    /// # Erreurs
+    ///
+    /// Celles de [`Self::decoder`] ; [`Erreur::TropDElements`] au-delà de
+    /// [`ADRESSES_DE_PAIRE_MAX`] ; [`Erreur::JsonAttendu`] si les deux
+    /// tableaux n'ont pas la même longueur.
+    pub fn decoder_avec<'a>(
+        octets: &'a [u8],
+        places: &mut [(&'a str, Option<Identifiant>); ADRESSES_DE_PAIRE_MAX],
+    ) -> Result<(Self, usize), Erreur> {
+        let mut lecteur = ouvrir_jusqu_a(octets, CHAMP_ANNUAIRE, PAIRE_ADRESSEE_CORPS_MAX)?;
+        let paire = Self::lire(&mut lecteur)?;
+        lecteur.sauter_blancs();
+        let mut nombre = 0_usize;
+        if lecteur.regarder() == Some(b',') {
+            lecteur.avancer();
+            champ(&mut lecteur, CHAMP_ADRESSES)?;
+            let mut adresses = [""; ADRESSES_DE_PAIRE_MAX];
+            nombre = tableau_de_chaines(&mut lecteur, &mut adresses)?;
+            lecteur.attendre(b',', "une virgule")?;
+            champ(&mut lecteur, "identites")?;
+            let mut identites = [""; ADRESSES_DE_PAIRE_MAX];
+            let autant = tableau_de_chaines(&mut lecteur, &mut identites)?;
+            if autant != nombre {
+                return Err(Erreur::JsonAttendu {
+                    position: lecteur.position(),
+                    attendu: "autant d'identités que d'adresses",
+                });
+            }
+            for ((place, adresse), identite) in places
+                .iter_mut()
+                .zip(adresses.iter().take(nombre))
+                .zip(identites.iter())
+            {
+                let position = lecteur.position();
+                *place = (
+                    adresse,
+                    Some(
+                        Identifiant::analyser_genre(Genre::Annuaire, identite)
+                            .map_err(|_| Erreur::IdentifiantInvalide { position })?,
+                    ),
+                );
+            }
+        }
+        fermer(&mut lecteur)?;
+        Ok((paire, nombre))
     }
 }
 

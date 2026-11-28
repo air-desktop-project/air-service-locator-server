@@ -211,7 +211,17 @@ impl Service<'_> {
     /// façon ([`asl_api::annuaire::EtatDePaire::juger`], les mêmes données),
     /// pour que `GET /v1/annuaires` le montre à l'écran de l'annuaire, et
     /// que le journal de la racine le dise quand cela change.
-    pub(super) fn declarer_ma_paire(&mut self, pair: Option<Identifiant>) -> Trouvaille {
+    ///
+    /// **Avec `adresses`** (0.52.0, décision 110), on rend aussi où joindre
+    /// chaque membre accepté — ses locateurs publiés, ou son adresse
+    /// déclarée, comme le `421` (décision 57) : c'est ce qui permet à un
+    /// membre réglé par `--peer <n-…>` de retrouver l'autre quand le préfixe
+    /// de la box a changé, sans qu'on retouche sa configuration.
+    pub(super) fn declarer_ma_paire(
+        &mut self,
+        pair: Option<Identifiant>,
+        adresses: bool,
+    ) -> Trouvaille {
         let Some(lu) = self.membre_qui_parle() else {
             return Trouvaille::Rien;
         };
@@ -241,10 +251,35 @@ impl Service<'_> {
                 }
             ));
         }
-        Trouvaille::Paire(asl_api::annuaire::PaireRendue::nouvelle(
-            lu.annuaire,
-            &acceptes,
-        ))
+        let paire = asl_api::annuaire::PaireRendue::nouvelle(lu.annuaire, &acceptes);
+        if !adresses {
+            return Trouvaille::Paire(paire);
+        }
+        let ou: Vec<(Adresse, Identifiant)> = membres
+            .iter()
+            .filter(|autre| {
+                autre.annuaire == lu.annuaire && autre.etat == EtatDInscription::Acceptee
+            })
+            .flat_map(|autre| {
+                autre
+                    .ou_joindre()
+                    .into_iter()
+                    .map(move |adresse| (adresse, autre.membre))
+            })
+            .take(asl_api::annuaire::ADRESSES_DE_PAIRE_MAX)
+            .collect();
+        let textes: Vec<(&str, Identifiant)> = ou
+            .iter()
+            .map(|(adresse, membre)| (adresse.texte(), *membre))
+            .collect();
+        let mut corps = vec![0_u8; asl_api::annuaire::PAIRE_ADRESSEE_CORPS_MAX];
+        match paire.encoder_avec(&textes, &mut corps) {
+            Ok(combien) => {
+                corps.truncate(combien);
+                Trouvaille::PaireAdressee(corps)
+            }
+            Err(_) => Trouvaille::Paire(paire),
+        }
     }
 
     /// Cette machine appartient-elle à un domaine confié à un annuaire local ?

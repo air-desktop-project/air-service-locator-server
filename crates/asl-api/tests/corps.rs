@@ -3010,6 +3010,7 @@ mod domaines {
             alias: Some("Maison"),
             droits: &DROITS_DU_PROPRIETAIRE,
             sorte: None,
+            repli_aux_racines: false,
         };
         let combien = rendu.encoder(&mut sortie).unwrap();
         assert_eq!(
@@ -3057,6 +3058,23 @@ mod domaines {
         let texte = core::str::from_utf8(&sortie[..combien]).unwrap();
         assert!(
             texte.contains(&format!("\"heberge_par\":\"{}\"", n.texte().as_str())),
+            "{texte}"
+        );
+        assert!(!texte.contains("roots_fallback"), "{texte}");
+        // **LE REPLI PERMIS** (décision 113) : une chaîne, juste après.
+        let combien = DomaineRendu {
+            heberge_par: Some(n),
+            repli_aux_racines: true,
+            ..rendu
+        }
+        .encoder(&mut sortie)
+        .unwrap();
+        let texte = core::str::from_utf8(&sortie[..combien]).unwrap();
+        assert!(
+            texte.contains(&format!(
+                "\"heberge_par\":\"{}\",\"roots_fallback\":\"allowed\",\"droits\"",
+                n.texte().as_str()
+            )),
             "{texte}"
         );
 
@@ -3449,8 +3467,35 @@ mod annuaires {
         let corps = format!("{{\"annuaire\":\"{}\"}}", n.texte().as_str());
         assert_eq!(
             Hebergeur::decoder(corps.as_bytes()),
-            Ok(Hebergeur { annuaire: n })
+            Ok(Hebergeur {
+                annuaire: n,
+                repli_aux_racines: false
+            })
         );
+        // **DÉCISION 113** : `roots_fallback`, vrai ou faux.
+        for repli in [true, false] {
+            let corps = format!(
+                "{{\"annuaire\":\"{}\", \"roots_fallback\" : {repli} }}",
+                n.texte().as_str()
+            );
+            assert_eq!(
+                Hebergeur::decoder(corps.as_bytes()),
+                Ok(Hebergeur {
+                    annuaire: n,
+                    repli_aux_racines: repli
+                })
+            );
+        }
+        assert!(Hebergeur::decoder(br#"{"autre":"x"}"#).is_err());
+        for queue in [
+            r#","roots_fallback":1}"#,
+            r#","autre":true}"#,
+            r#","roots_fallback":true x}"#,
+            r#"} x"#,
+        ] {
+            let corps = format!("{{\"annuaire\":\"{}\"{queue}", n.texte().as_str());
+            assert!(Hebergeur::decoder(corps.as_bytes()).is_err(), "{corps}");
+        }
         let d = un(Genre::Domaine, 3);
         let faux = format!("{{\"annuaire\":\"{}\"}}", d.texte().as_str());
         assert!(Hebergeur::decoder(faux.as_bytes()).is_err());
@@ -3663,19 +3708,51 @@ mod annuaires {
     #[test]
     fn un_membre_declare_son_pair_ou_null() {
         let n = un(Genre::Annuaire, 1);
-        let mut sortie = [0_u8; 64];
+        let mut sortie = [0_u8; 96];
         for pair in [Some(n), None] {
-            let declaration = DeclarationDePair { pair };
-            let combien = declaration.encoder(&mut sortie).unwrap();
-            assert_eq!(
-                DeclarationDePair::decoder(&sortie[..combien]).unwrap(),
-                declaration
-            );
+            for adresses in [false, true] {
+                let declaration = DeclarationDePair { pair, adresses };
+                let combien = declaration.encoder(&mut sortie).unwrap();
+                assert_eq!(
+                    DeclarationDePair::decoder(&sortie[..combien]).unwrap(),
+                    declaration
+                );
+                // **SANS LE DRAPEAU, LA FORME D'HIER, À L'OCTET** (décision
+                // 110) : une racine d'avant la 0.52.0 la lit toujours.
+                assert_eq!(
+                    sortie[..combien].windows(8).any(|f| f == b"adresses"),
+                    adresses
+                );
+            }
         }
         assert_eq!(
             DeclarationDePair::decoder(br#"{ "pair" : null }"#).unwrap(),
-            DeclarationDePair { pair: None }
+            DeclarationDePair {
+                pair: None,
+                adresses: false
+            }
         );
+        assert_eq!(
+            DeclarationDePair::decoder(br#"{"pair":null , "adresses" : true }"#).unwrap(),
+            DeclarationDePair {
+                pair: None,
+                adresses: true
+            }
+        );
+        assert_eq!(
+            DeclarationDePair::decoder(br#"{"pair":null,"adresses":false}"#).unwrap(),
+            DeclarationDePair {
+                pair: None,
+                adresses: false
+            }
+        );
+        for mauvais in [
+            &br#"{"pair":null,"adresses":1}"#[..],
+            br#"{"pair":null,"autre":true}"#,
+            br#"{"pair":null,}"#,
+        ] {
+            assert!(DeclarationDePair::decoder(mauvais).is_err());
+        }
         let texte = format!("{{\"pair\":\"{}\"}}", un(Genre::Machine, 1).texte());
         assert!(matches!(
             DeclarationDePair::decoder(texte.as_bytes()),
@@ -3690,10 +3767,101 @@ mod annuaires {
         }
         let mut petit = [0_u8; 4];
         assert!(
-            DeclarationDePair { pair: Some(n) }
-                .encoder(&mut petit)
-                .is_err()
+            DeclarationDePair {
+                pair: Some(n),
+                adresses: false
+            }
+            .encoder(&mut petit)
+            .is_err()
         );
+    }
+
+    #[test]
+    fn la_paire_adressee_dit_ou_joindre_chaque_membre() {
+        // **DÉCISION 110** : la paire, puis deux tableaux de même longueur.
+        let (titulaire, second) = (un(Genre::Annuaire, 1), un(Genre::Annuaire, 2));
+        let paire = PaireRendue::nouvelle(titulaire, &[titulaire, second]);
+        let adresses = [
+            ("[2001:db8::1]:6630", titulaire),
+            ("[2001:db8::2]:6630", second),
+            ("192.0.2.2:6630", second),
+        ];
+        let mut sortie = [0_u8; asl_api::annuaire::PAIRE_ADRESSEE_CORPS_MAX];
+        let combien = paire.encoder_avec(&adresses, &mut sortie).unwrap();
+        assert_eq!(
+            core::str::from_utf8(&sortie[..combien]).unwrap(),
+            format!(
+                "{{\"annuaire\":\"{0}\",\"membres\":[\"{0}\",\"{1}\"],\
+                 \"adresses\":[\"[2001:db8::1]:6630\",\"[2001:db8::2]:6630\",\"192.0.2.2:6630\"],\
+                 \"identites\":[\"{0}\",\"{1}\",\"{1}\"]}}",
+                titulaire.texte(),
+                second.texte()
+            )
+        );
+        let mut places = [("", None); asl_api::annuaire::ADRESSES_DE_PAIRE_MAX];
+        let (lue, nombre) = PaireRendue::decoder_avec(&sortie[..combien], &mut places).unwrap();
+        assert_eq!(lue, paire);
+        assert_eq!(nombre, 3);
+        assert_eq!(places[1], ("[2001:db8::2]:6630", Some(second)));
+        assert_eq!(places[2], ("192.0.2.2:6630", Some(second)));
+        // **LA FORME D'HIER SE LIT AUSSI** : zéro adresse.
+        let mut hier = [0_u8; 256];
+        let combien = paire.encoder(&mut hier).unwrap();
+        let mut autres = [("", None); asl_api::annuaire::ADRESSES_DE_PAIRE_MAX];
+        let (lue, nombre) = PaireRendue::decoder_avec(&hier[..combien], &mut autres).unwrap();
+        assert_eq!((lue, nombre), (paire, 0));
+        // Des tableaux de longueurs différentes, ou trop d'adresses : refusés.
+        let bancal = format!(
+            "{{\"annuaire\":\"{0}\",\"membres\":[\"{0}\"],\"adresses\":[\"a:1\",\"b:2\"],\
+             \"identites\":[\"{0}\"]}}",
+            titulaire.texte()
+        );
+        assert!(PaireRendue::decoder_avec(bancal.as_bytes(), &mut autres).is_err());
+        let trop =
+            [("[2001:db8::1]:6630", titulaire); asl_api::annuaire::ADRESSES_DE_PAIRE_MAX + 1];
+        let mut tampon = [0_u8; asl_api::annuaire::PAIRE_ADRESSEE_CORPS_MAX];
+        assert!(paire.encoder_avec(&trop, &mut tampon).is_err());
+        // Une identité qui n'est pas un `n-…`.
+        let machine = format!(
+            "{{\"annuaire\":\"{0}\",\"membres\":[\"{0}\"],\"adresses\":[\"a:1\"],\
+             \"identites\":[\"{1}\"]}}",
+            titulaire.texte(),
+            un(Genre::Machine, 1).texte()
+        );
+        assert!(PaireRendue::decoder_avec(machine.as_bytes(), &mut autres).is_err());
+        // Chaque faute de la forme adressée, une à une.
+        let refuse = |octets: &[u8]| {
+            let mut places = [("", None); asl_api::annuaire::ADRESSES_DE_PAIRE_MAX];
+            PaireRendue::decoder_avec(octets, &mut places).is_err()
+        };
+        let tete = format!(
+            "{{\"annuaire\":\"{0}\",\"membres\":[\"{0}\"]",
+            titulaire.texte()
+        );
+        for queue in [
+            r#","autre":[]}"#,
+            r#","adresses":"a:1"}"#,
+            r#","adresses":["a:1"]}"#,
+            r#","adresses":["a:1"],"autre":[]}"#,
+            r#","adresses":["a:1"],"identites":"x"}"#,
+            r#","adresses":[],"identites":[]}x"#,
+        ] {
+            let corps = format!("{tete}{queue}");
+            assert!(refuse(corps.as_bytes()), "{corps}");
+        }
+        let membre_faux = format!(
+            "{{\"annuaire\":\"{}\",\"membres\":[\"{}\"]}}",
+            titulaire.texte(),
+            un(Genre::Machine, 1).texte()
+        );
+        assert!(refuse(membre_faux.as_bytes()));
+        let trop_long = vec![b' '; asl_api::annuaire::PAIRE_ADRESSEE_CORPS_MAX + 1];
+        assert!(refuse(&trop_long));
+        // Un tampon trop petit pour la paire, puis pour ses adresses.
+        assert!(paire.encoder_avec(&adresses, &mut [0_u8; 8]).is_err());
+        let mut juste = [0_u8; 256];
+        let base = paire.encoder(&mut juste).unwrap();
+        assert!(paire.encoder_avec(&adresses, &mut juste[..base]).is_err());
     }
 
     #[test]
