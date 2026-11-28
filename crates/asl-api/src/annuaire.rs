@@ -909,11 +909,20 @@ impl PaireRendue {
     /// pas un `n-…` ; [`Erreur::TropDElements`] au-delà de [`MEMBRES_MAX`].
     pub fn decoder(octets: &[u8]) -> Result<Self, Erreur> {
         let mut lecteur = ouvrir(octets, CHAMP_ANNUAIRE)?;
-        let annuaire = n_de(&mut lecteur)?;
+        let paire = Self::lire(&mut lecteur)?;
+        fermer(&mut lecteur)?;
+        Ok(paire)
+    }
+
+    /// Lit l'annuaire et ses membres, le lecteur placé après
+    /// `{"annuaire":` — ce que [`Self::decoder`] et [`Self::decoder_avec`]
+    /// partagent.
+    fn lire(lecteur: &mut Lecteur<'_>) -> Result<Self, Erreur> {
+        let annuaire = n_de(lecteur)?;
         lecteur.attendre(b',', "une virgule")?;
-        champ(&mut lecteur, "membres")?;
+        champ(lecteur, "membres")?;
         let mut textes = [""; MEMBRES_MAX];
-        let combien = tableau_de_chaines(&mut lecteur, &mut textes)?;
+        let combien = tableau_de_chaines(lecteur, &mut textes)?;
         let mut membres = [None; MEMBRES_MAX];
         for (place, texte) in membres.iter_mut().zip(textes.iter().take(combien)) {
             *place = Some(
@@ -924,7 +933,6 @@ impl PaireRendue {
                 })?,
             );
         }
-        fermer(&mut lecteur)?;
         Ok(Self { annuaire, membres })
     }
 }
@@ -966,7 +974,8 @@ impl PaireRendue {
         let combien = self.encoder(sortie)?;
         // On rouvre l'objet : `…]}` devient `…],"adresses":[…],"identites":[…]}`.
         let ouvert = combien.saturating_sub(1);
-        let reste = sortie.get_mut(ouvert..).ok_or(Erreur::TamponTropPetit)?;
+        // `ouvert` est dans le tampon : l'encodage vient d'y écrire `}`.
+        let reste = sortie.get_mut(ouvert..).unwrap_or_default();
         let mut ecrivain = Ecrivain::nouveau(reste);
         ecrivain.pousser(b",\"adresses\":[");
         for (rang, (adresse, _)) in adresses.iter().enumerate() {
@@ -1003,25 +1012,8 @@ impl PaireRendue {
         octets: &'a [u8],
         places: &mut [(&'a str, Option<Identifiant>); ADRESSES_DE_PAIRE_MAX],
     ) -> Result<(Self, usize), Erreur> {
-        borner(octets, PAIRE_ADRESSEE_CORPS_MAX)?;
-        let mut lecteur = Lecteur::nouveau(octets);
-        lecteur.attendre(b'{', "un objet")?;
-        champ(&mut lecteur, CHAMP_ANNUAIRE)?;
-        let annuaire = n_de(&mut lecteur)?;
-        lecteur.attendre(b',', "une virgule")?;
-        champ(&mut lecteur, "membres")?;
-        let mut textes = [""; MEMBRES_MAX];
-        let combien = tableau_de_chaines(&mut lecteur, &mut textes)?;
-        let mut membres = [None; MEMBRES_MAX];
-        for (place, texte) in membres.iter_mut().zip(textes.iter().take(combien)) {
-            *place = Some(
-                Identifiant::analyser_genre(Genre::Annuaire, texte).map_err(|_| {
-                    Erreur::IdentifiantInvalide {
-                        position: lecteur.position(),
-                    }
-                })?,
-            );
-        }
+        let mut lecteur = ouvrir_jusqu_a(octets, CHAMP_ANNUAIRE, PAIRE_ADRESSEE_CORPS_MAX)?;
+        let paire = Self::lire(&mut lecteur)?;
         lecteur.sauter_blancs();
         let mut nombre = 0_usize;
         if lecteur.regarder() == Some(b',') {
@@ -1055,7 +1047,7 @@ impl PaireRendue {
             }
         }
         fermer(&mut lecteur)?;
-        Ok((Self { annuaire, membres }, nombre))
+        Ok((paire, nombre))
     }
 }
 

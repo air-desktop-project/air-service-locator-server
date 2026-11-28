@@ -10260,6 +10260,18 @@ mod voie_de_l_annuaire_local {
         let mut sortie = [0_u8; 256];
         let reponse = repondre(&mut session, &quoi, &Trouvaille::Rien, None, &mut sortie);
         assert_eq!(reponse.status(), StatusCode::NOT_FOUND);
+        // **DÉCISION 110** : la paire adressée, déjà encodée, passe telle quelle.
+        let adressee = alloc::vec![b'{', b'}'];
+        let mut sortie = [0_u8; 512];
+        let reponse = repondre(
+            &mut session,
+            &quoi,
+            &Trouvaille::PaireAdressee(adressee),
+            None,
+            &mut sortie,
+        );
+        assert_eq!(reponse.status(), StatusCode::OK);
+        assert_eq!(reponse.body(), b"{}");
     }
 
     #[test]

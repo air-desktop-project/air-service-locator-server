@@ -3694,6 +3694,13 @@ mod annuaires {
                 adresses: true
             }
         );
+        assert_eq!(
+            DeclarationDePair::decoder(br#"{"pair":null,"adresses":false}"#).unwrap(),
+            DeclarationDePair {
+                pair: None,
+                adresses: false
+            }
+        );
         for mauvais in [
             &br#"{"pair":null,"adresses":1}"#[..],
             br#"{"pair":null,"autre":true}"#,
@@ -3777,6 +3784,39 @@ mod annuaires {
             un(Genre::Machine, 1).texte()
         );
         assert!(PaireRendue::decoder_avec(machine.as_bytes(), &mut autres).is_err());
+        // Chaque faute de la forme adressée, une à une.
+        let refuse = |octets: &[u8]| {
+            let mut places = [("", None); asl_api::annuaire::ADRESSES_DE_PAIRE_MAX];
+            PaireRendue::decoder_avec(octets, &mut places).is_err()
+        };
+        let tete = format!(
+            "{{\"annuaire\":\"{0}\",\"membres\":[\"{0}\"]",
+            titulaire.texte()
+        );
+        for queue in [
+            r#","autre":[]}"#,
+            r#","adresses":"a:1"}"#,
+            r#","adresses":["a:1"]}"#,
+            r#","adresses":["a:1"],"autre":[]}"#,
+            r#","adresses":["a:1"],"identites":"x"}"#,
+            r#","adresses":[],"identites":[]}x"#,
+        ] {
+            let corps = format!("{tete}{queue}");
+            assert!(refuse(corps.as_bytes()), "{corps}");
+        }
+        let membre_faux = format!(
+            "{{\"annuaire\":\"{}\",\"membres\":[\"{}\"]}}",
+            titulaire.texte(),
+            un(Genre::Machine, 1).texte()
+        );
+        assert!(refuse(membre_faux.as_bytes()));
+        let trop_long = vec![b' '; asl_api::annuaire::PAIRE_ADRESSEE_CORPS_MAX + 1];
+        assert!(refuse(&trop_long));
+        // Un tampon trop petit pour la paire, puis pour ses adresses.
+        assert!(paire.encoder_avec(&adresses, &mut [0_u8; 8]).is_err());
+        let mut juste = [0_u8; 256];
+        let base = paire.encoder(&mut juste).unwrap();
+        assert!(paire.encoder_avec(&adresses, &mut juste[..base]).is_err());
     }
 
     #[test]
