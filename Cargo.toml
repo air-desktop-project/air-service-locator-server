@@ -109,8 +109,10 @@ repository = "https://github.com/air-desktop-project/air-service-locator-server"
 
 [workspace.dependencies]
 # Les arêtes INTERNES ne se déclarent qu'à mesure qu'elles servent : une
-# dépendance posée d'avance affirmerait un assemblage qui n'existe pas. Les neuf
-# crates sont donc listées, mais AUCUNE ne dépend encore d'une autre.
+# dépendance posée d'avance affirmerait un assemblage qui n'existe pas. Chaque
+# entrée ci-dessous a au moins un consommateur dans le workspace ; `asl-server`,
+# le binaire, n'en a aucun et n'y figure donc pas — Cargo 1.100 le signale
+# (`cargo::unused_workspace_dependencies`), et il avait raison.
 asl-annuaire = { path = "crates/asl-annuaire", version = "0.52.1" }
 asl-api = { path = "crates/asl-api", version = "0.52.1" }
 asl-apple = { path = "crates/asl-apple", version = "0.52.1" }
@@ -125,7 +127,6 @@ asl-proto = { path = "crates/asl-proto", version = "0.52.1" }
 asl-racines = { path = "crates/asl-racines", version = "0.52.1" }
 asl-registre = { path = "crates/asl-registre", version = "0.52.1" }
 asl-reveil = { path = "crates/asl-reveil", version = "0.52.1" }
-asl-server = { path = "crates/asl-server", version = "0.52.1" }
 asl-session = { path = "crates/asl-session", version = "0.52.1" }
 asl-store = { path = "crates/asl-store", version = "0.52.1" }
 
