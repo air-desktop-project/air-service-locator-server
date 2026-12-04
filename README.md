@@ -36,9 +36,12 @@ tout le reste :
 - **La pile QUIC et HTTP/3 est celle d'`air-mail-server`**, réutilisée et jamais
   réécrite — elle est transplantable parce qu'elle a été écrite comme un codec
   sans entrée-sortie. Elle migrera dans `air`.
-- **Une seule toolchain, celle d'Air** : `nightly-2026-08-15`. Ce dépôt n'a
-  besoin de rien de ce que nightly apporte — et c'est justement pour cela que la
-  contrainte se violerait par inadvertance.
+- **Une seule toolchain, celle d'Air** : Rust **1.100.1**, une stable épinglée
+  exactement (ADR-207 d'Air). Ce dépôt n'emploie aucune fonction instable ; deux
+  outils seulement — `check-sans-c.sh` et le fuzz — passent une option `-Z`, par
+  `RUSTC_BOOTSTRAP=1` posé sur leur seule commande. N'importe quelle stable
+  suffirait au code — et c'est justement pour cela que la contrainte se violerait
+  par inadvertance.
 - **L'annuaire n'affirme jamais ce qu'il n'a pas mesuré.** Le mot « en ligne »
   n'apparaît nulle part : `annoncé`, `joignable` (avec sa date), `parti`.
 

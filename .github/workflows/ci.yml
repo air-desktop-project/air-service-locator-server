@@ -418,10 +418,12 @@ jobs:
   # attrape la panique qu'un changement vient d'introduire sur un chemin déjà
   # connu, et rien de plus. Une vraie campagne se lance à la main (fuzz/README).
   #
-  # **AUCUN NIGHTLY À INSTALLER ICI**, contrairement à `air-mail-server` : ce
-  # dépôt est DÉJÀ sur le nightly d'Air (C16), et `rust-toolchain.toml` s'applique
-  # aussi à `fuzz/` — rustup remonte l'arborescence. Recopier l'étape
-  # d'installation de là-bas aurait posé une TROISIÈME toolchain, c'est-à-dire
+  # **AUCUN NIGHTLY À INSTALLER ICI**, contrairement à ce qu'`air-mail-server`
+  # faisait : `rust-toolchain.toml` (Rust 1.100.1, celle d'Air — C16) s'applique
+  # aussi à `fuzz/` — rustup remonte l'arborescence —, et les options `-Z` de
+  # `cargo-fuzz` lui sont ouvertes par `RUSTC_BOOTSTRAP=1`, que
+  # `scripts/check-fuzz.sh` pose sur `cargo fuzz run` (ADR-207 d'Air, D6).
+  # Installer un nightly aurait posé une SECONDE toolchain, c'est-à-dire
   # exactement ce que C16 interdit.
   #
   # Le formatage et la compilation de `fuzz/` ne sont PAS refaits ici :

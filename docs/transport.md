@@ -160,9 +160,11 @@ panne.
    interdit, structurellement, parce qu'`asl-client` est chargée dans des
    interpréteurs Python et Ruby.
 
-2. **La toolchain diverge de celle de l'amont.** `air-mail-server` est épinglé
-   sur **stable 1.98.0** ; ce dépôt est sur **`nightly-2026-08-15`**, celle
-   d'Air, et C16 l'exige. La pile est donc compilée ici par une toolchain sous
+2. **La toolchain peut diverger de celle de l'amont.** `air-mail-server` a
+   longtemps été épinglé sur sa propre stable (**1.98.0** à l'écriture de ces
+   lignes, **1.99.0** au 2026-12-04) ; ce dépôt est sur **1.100.1**, celle
+   d'Air, et C16 l'exige. ADR-207 d'Air aligne les trois projets sur 1.100.1 ;
+   tant que la PR d'AMS n'est pas fusionnée, l'écart demeure. La pile est donc compilée ici par une toolchain sous
    laquelle son propre dépôt ne la vérifie jamais. Elle passe — c'est mesuré —
    mais une régression d'amont ne serait pas vue par la CI d'amont.
 
