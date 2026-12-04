@@ -33,10 +33,12 @@ else
     violations=$((violations + 1))
 fi
 
-# `--target` NOMMÉ : `cargo-fuzz` 0.13.2 choisit musl par défaut, dont la libc
-# statique est incompatible avec le sanitizer. Ici on ne fait que compiler, mais
-# nommer la même cible qu'au fuzz évite d'avoir deux réponses selon le script.
-if (cd fuzz && cargo check --target x86_64-unknown-linux-gnu --locked); then
+# `--target` NOMMÉ, et le MÊME qu'au fuzz (voir `cible-fuzz.sh`) : `cargo-fuzz`
+# 0.13.2 choisit musl par défaut, dont la libc statique est incompatible avec le
+# sanitizer. Sous Linux, c'est la cible `-gnu` de l'architecture de la machine.
+# shellcheck source-path=SCRIPTDIR source=cible-fuzz.sh
+. "$(dirname "$0")/cible-fuzz.sh"
+if (cd fuzz && cargo check --target "$CIBLE_DE_COMPILATION" --locked); then
     echo "fuzz/     : compile"
 else
     echo "ÉCHEC : \`fuzz/\` ne compile pas — et rien d'autre ici ne le dirait."
