@@ -6,10 +6,13 @@
 # le workspace est épinglé sur stable : deux toolchains, deux LLVM, et un gate de
 # couverture qui ne peut plus conclure.
 #
-# **Ici, ce problème n'existe pas** : le workspace est DÉJÀ sur le nightly d'Air
-# (contrainte C16), et cette crate emploie donc exactement la même toolchain.
-# Écrire « hors du workspace parce que cargo-fuzz exige nightly » serait recopier
-# un raisonnement qui ne s'applique pas.
+# **Ici, ce problème n'existe pas** : cette crate emploie exactement la toolchain
+# du workspace, celle d'Air (contrainte C16) — Rust 1.100.1, une stable. Les
+# options instables de `cargo-fuzz` (`-Z sanitizer`) lui sont ouvertes par
+# `RUSTC_BOOTSTRAP=1`, que `scripts/check-fuzz.sh` pose sur `cargo fuzz run` :
+# un seul compilateur, un seul LLVM. Écrire « hors du workspace parce que
+# cargo-fuzz exige nightly » serait recopier un raisonnement qui ne s'applique
+# pas.
 #
 # Les trois raisons qui valent ICI :
 #

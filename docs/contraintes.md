@@ -185,7 +185,8 @@ nous ne savons rien.
   « VIOLATION windows-sys » sur une plateforme qui n'est pas la nôtre.
 
   `cargo build --unit-graph` rend exactement ce que cargo compilera. C'est une
-  option `-Z`, donc nightly — et C16 en épingle une.
+  option `-Z`, donc instable : la stable que C16 épingle l'accepte sous
+  `RUSTC_BOOTSTRAP=1`, que le script pose sur cette seule commande.
 
 ## C5 — Aucune abstraction d'exécution
 
@@ -654,13 +655,22 @@ elles seront dans `air`, c'est la source qui change, pas le code. La dépendance
 doit donc être épinglée et **documentée comme provisoire**, exactement comme
 celle du dépôt client vers celui-ci.
 
-## C16 — Une seule toolchain, celle d'Air, datée
+## C16 — Une seule toolchain, celle d'Air, en version exacte
 
-`nightly-2026-08-15`, égale à `~/Code/air/rust-toolchain.toml`.
+Rust `1.100.1`, égale à `~/Code/air/rust-toolchain.toml`. C'est une **stable**,
+épinglée exactement — jamais un canal (`stable` tout court change toutes les six
+semaines). Air, AMS et ASL y sont passés ensemble depuis `nightly-2026-08-15`, en
+application d'ADR-207 d'Air.
 
-**Ce dépôt n'a besoin de rien de ce que nightly apporte**, et c'est justement ce
-qui rend la contrainte facile à violer par inadvertance — quelqu'un remarquera
-qu'il pourrait revenir sur stable, et aura raison localement.
+**Ce dépôt n'emploie aucune fonction instable.** Deux outils seulement passent
+une option `-Z` : `check-sans-c.sh` (`--unit-graph`, C4) et le fuzz
+(`-Z sanitizer`, C3). Ils l'obtiennent de la même version par
+`RUSTC_BOOTSTRAP=1`, posé sur leur seule commande — jamais par un second
+compilateur.
+
+C'est justement parce que le code se contenterait de n'importe quelle stable que
+la contrainte est facile à violer par inadvertance — quelqu'un remarquera qu'il
+pourrait suivre une autre version, et aura raison localement.
 
 Il aurait tort globalement, pour deux raisons :
 
@@ -669,9 +679,10 @@ Il aurait tort globalement, pour deux raisons :
    l'un écrit, l'autre ne sait pas les relire. **Air a payé cette panne le
    2026-08-15** avec trois toolchains dans un même dépôt.
 2. **Il y aura une version `linux-air`** de tous ces composants, sur la
-   bibliothèque standard de `linux-air`, une cible JSON custom et `-Z build-std`
-   — ce qui ne compile QUE sur nightly. Découvrir ce jour-là que le code ne passe
-   pas la toolchain d'Air serait le découvrir trop tard.
+   bibliothèque standard de `linux-air`, une cible JSON custom et `-Z build-std`,
+   qu'Air obtient de cette même version par `RUSTC_BOOTSTRAP=1`. Découvrir ce
+   jour-là que le code ne passe pas la toolchain d'Air serait le découvrir trop
+   tard.
 
 **`check-toolchain.sh` existe**, dans les deux dépôts. Il vérifie trois choses :
 que `rust-toolchain.toml` déclare la version attendue, que la toolchain

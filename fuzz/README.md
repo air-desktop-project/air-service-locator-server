@@ -100,8 +100,9 @@ jour où une campagne longue aura trouvé quelque chose qui mérite d'être gard
 ## Cette crate vit hors du workspace
 
 Les trois raisons sont en tête de [`Cargo.toml`](Cargo.toml), et **aucune n'est
-celle d'`air-mail-server`** : là-bas c'est un conflit de toolchain, ici le
-workspace est déjà sur le nightly d'Air.
+celle d'`air-mail-server`** : là-bas c'est un conflit de toolchain, ici la crate
+emploie la toolchain du workspace — Rust 1.100.1, celle d'Air —, et ses options
+`-Z` lui sont ouvertes par `RUSTC_BOOTSTRAP=1` (voir `scripts/check-fuzz.sh`).
 
 La conséquence, elle, est la même et elle a coûté cher là-bas : `cargo build
 --workspace` ne touche pas cette crate. `scripts/check-compile.sh` et
