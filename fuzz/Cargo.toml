@@ -110,11 +110,11 @@ path = "../crates/asl-apple"
 # franchir pour atteindre notre code.
 [dependencies.ams-proto-http]
 git = "https://github.com/air-desktop-project/air-mail-server.git"
-rev = "504e1202b"
+rev = "094bb3e1c"
 
 [dependencies.ams-h3]
 git = "https://github.com/air-desktop-project/air-mail-server.git"
-rev = "504e1202b"
+rev = "094bb3e1c"
 
 # `[[bin]]` par cible, et `test = false` : ces binaires ne sont pas des essais,
 # et `cargo test` ne doit pas essayer de les lancer sans harnais libFuzzer.
