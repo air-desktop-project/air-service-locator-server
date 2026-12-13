@@ -65,12 +65,12 @@ dependencies = [
 [[package]]
 name = "ams-field-codec"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=504e1202b#504e1202b212d0ecfe549493ecb021b45e545cb8"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=094bb3e1c#094bb3e1cf702b14a0d7c2498a1010d48bc63197"
 
 [[package]]
 name = "ams-h3"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=504e1202b#504e1202b212d0ecfe549493ecb021b45e545cb8"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=094bb3e1c#094bb3e1cf702b14a0d7c2498a1010d48bc63197"
 dependencies = [
  "ams-proto-h3",
  "ams-proto-http",
@@ -81,7 +81,7 @@ dependencies = [
 [[package]]
 name = "ams-proto-h3"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=504e1202b#504e1202b212d0ecfe549493ecb021b45e545cb8"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=094bb3e1c#094bb3e1cf702b14a0d7c2498a1010d48bc63197"
 dependencies = [
  "ams-field-codec",
  "ams-proto-http",
@@ -91,17 +91,17 @@ dependencies = [
 [[package]]
 name = "ams-proto-http"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=504e1202b#504e1202b212d0ecfe549493ecb021b45e545cb8"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=094bb3e1c#094bb3e1cf702b14a0d7c2498a1010d48bc63197"
 
 [[package]]
 name = "ams-proto-quic"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=504e1202b#504e1202b212d0ecfe549493ecb021b45e545cb8"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=094bb3e1c#094bb3e1cf702b14a0d7c2498a1010d48bc63197"
 
 [[package]]
 name = "ams-quic"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=504e1202b#504e1202b212d0ecfe549493ecb021b45e545cb8"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=094bb3e1c#094bb3e1cf702b14a0d7c2498a1010d48bc63197"
 dependencies = [
  "ams-proto-quic",
  "ams-quic-crypto",
@@ -110,7 +110,7 @@ dependencies = [
 [[package]]
 name = "ams-quic-crypto"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=504e1202b#504e1202b212d0ecfe549493ecb021b45e545cb8"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=094bb3e1c#094bb3e1cf702b14a0d7c2498a1010d48bc63197"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "asl-annuaire"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-id",
  "asl-proto",
@@ -140,7 +140,7 @@ dependencies = [
 
 [[package]]
 name = "asl-api"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-echo",
  "asl-id",
@@ -149,7 +149,7 @@ dependencies = [
 
 [[package]]
 name = "asl-apple"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-attest",
  "p256",
@@ -162,18 +162,18 @@ dependencies = [
 
 [[package]]
 name = "asl-attest"
-version = "0.52.3"
+version = "0.52.4"
 
 [[package]]
 name = "asl-auth"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-id",
 ]
 
 [[package]]
 name = "asl-cle"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-id",
  "ed25519-dalek",
@@ -183,7 +183,7 @@ dependencies = [
 
 [[package]]
 name = "asl-echo"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-cle",
  "asl-id",
@@ -191,11 +191,11 @@ dependencies = [
 
 [[package]]
 name = "asl-id"
-version = "0.52.3"
+version = "0.52.4"
 
 [[package]]
 name = "asl-keystore"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "p256",
  "p384",
@@ -208,14 +208,14 @@ dependencies = [
 
 [[package]]
 name = "asl-proto"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-id",
 ]
 
 [[package]]
 name = "asl-racines"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-api",
  "asl-cle",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "asl-registre"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-id",
  "sha2",
@@ -233,7 +233,7 @@ dependencies = [
 
 [[package]]
 name = "asl-reveil"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-api",
  "asl-id",
@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "asl-session"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "ams-h3",
  "ams-proto-http",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "asl-store"
-version = "0.52.3"
+version = "0.52.4"
 dependencies = [
  "asl-id",
  "asl-registre",
