@@ -92,7 +92,7 @@ exclude = ["fuzz"]
 [workspace.package]
 # Version en LOCKSTEP : toutes les crates la partagent via `version.workspace`.
 # Un seul numéro à incrémenter, donc aucune dérive possible entre les paquets.
-version = "0.52.5"
+version = "0.52.6"
 edition = "2024"
 # PAS DE `rust-version`, ET C'EST DÉLIBÉRÉ.
 #
@@ -113,22 +113,22 @@ repository = "https://github.com/air-desktop-project/air-service-locator-server"
 # entrée ci-dessous a au moins un consommateur dans le workspace ; `asl-server`,
 # le binaire, n'en a aucun et n'y figure donc pas — Cargo 1.100 le signale
 # (`cargo::unused_workspace_dependencies`), et il avait raison.
-asl-annuaire = { path = "crates/asl-annuaire", version = "0.52.5" }
-asl-api = { path = "crates/asl-api", version = "0.52.5" }
-asl-apple = { path = "crates/asl-apple", version = "0.52.5" }
-asl-attest = { path = "crates/asl-attest", version = "0.52.5" }
-asl-keystore = { path = "crates/asl-keystore", version = "0.52.5" }
-asl-auth = { path = "crates/asl-auth", version = "0.52.5" }
-asl-cle = { path = "crates/asl-cle", version = "0.52.5" }
-asl-echo = { path = "crates/asl-echo", version = "0.52.5" }
-asl-id = { path = "crates/asl-id", version = "0.52.5" }
-asl-loop-tokio = { path = "crates/asl-loop-tokio", version = "0.52.5" }
-asl-proto = { path = "crates/asl-proto", version = "0.52.5" }
-asl-racines = { path = "crates/asl-racines", version = "0.52.5" }
-asl-registre = { path = "crates/asl-registre", version = "0.52.5" }
-asl-reveil = { path = "crates/asl-reveil", version = "0.52.5" }
-asl-session = { path = "crates/asl-session", version = "0.52.5" }
-asl-store = { path = "crates/asl-store", version = "0.52.5" }
+asl-annuaire = { path = "crates/asl-annuaire", version = "0.52.6" }
+asl-api = { path = "crates/asl-api", version = "0.52.6" }
+asl-apple = { path = "crates/asl-apple", version = "0.52.6" }
+asl-attest = { path = "crates/asl-attest", version = "0.52.6" }
+asl-keystore = { path = "crates/asl-keystore", version = "0.52.6" }
+asl-auth = { path = "crates/asl-auth", version = "0.52.6" }
+asl-cle = { path = "crates/asl-cle", version = "0.52.6" }
+asl-echo = { path = "crates/asl-echo", version = "0.52.6" }
+asl-id = { path = "crates/asl-id", version = "0.52.6" }
+asl-loop-tokio = { path = "crates/asl-loop-tokio", version = "0.52.6" }
+asl-proto = { path = "crates/asl-proto", version = "0.52.6" }
+asl-racines = { path = "crates/asl-racines", version = "0.52.6" }
+asl-registre = { path = "crates/asl-registre", version = "0.52.6" }
+asl-reveil = { path = "crates/asl-reveil", version = "0.52.6" }
+asl-session = { path = "crates/asl-session", version = "0.52.6" }
+asl-store = { path = "crates/asl-store", version = "0.52.6" }
 
 # LES DÉPENDANCES EXTERNES n'entrent qu'au moment où une crate les consomme. Le
 # graphe est donc VIDE aujourd'hui, et cette section restera vide tant que rien
@@ -344,31 +344,46 @@ rsa = { version = "0.10.0-rc.18", default-features = false, features = ["encodin
 # M1 ; ils sont désormais retirés du vol sans toucher à la fenêtre (RFC 9002
 # § 6.4, § A.11). Même correctif dans la PR AMS #11, à fusionner avant celle-ci.
 #
+# **Puis relevé sur `373319423`** (tag signé `asl-quic-fix-6f0ea51b6.10`), après
+# la revue de sécurité du 2026-12-14, ses passes et ses contre-revues : la
+# fenêtre de congestion ne baissait qu'une fois par connexion (RFC 9002
+# § 7.3.2), puis ne croissait plus en évitement au-delà de 1,44 Mo ; le client
+# n'armait aucun sondage quand le serveur, à sa borne d'amplification, ne
+# pouvait plus parler (§ 6.2.2.1) ; un `ACK` d'un numéro jamais émis est
+# désormais refusé (RFC 9000 § 13.1) ; le sondage `Initial` du serveur ne part
+# plus qu'en `Initial` ; le délai d'inactivité ne suit plus le recul des
+# sondages — une connexion dont le pair s'était tu, des données en vol, ne
+# mourait jamais (RFC 9000 § 10.1) ; au plafond des sondages, une échéance
+# passée ne réveillait plus qu'à vide. Les tags `.7` (`a36afebd6`), `.8`
+# (`6496e3b0e`) et `.9` (`150d40a5e`) ne portaient que les premières passes.
+# Même correctif dans la PR AMS #12, à fusionner avant celle-ci. La pile exige
+# une horloge MONOTONE : voir `asl-loop-tokio::quic::horloge_quic`.
+#
 # `ed25519-dalek` EST PASSÉE EN 3 À CAUSE DE CETTE GREFFE, et il faut le dire :
 # `rustls-rustcrypto` en tire la 3. Rester en 2 aurait mis DEUX implémentations
 # d'Ed25519 dans le même binaire — celui-là même qu'un daemon tiers lie. Le
 # passage n'a coûté aucune ligne de code : `asl-cle` n'emploie que
 # `VerifyingKey`, `SigningKey`, `Signature`, `Signer` et `Verifier`.
 
-ams-h3 = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
-ams-proto-h3 = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
-ams-proto-http = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
-ams-proto-quic = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
-ams-quic = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
-ams-quic-tls = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
+ams-h3 = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "373319423" }
+ams-proto-h3 = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "373319423" }
+ams-proto-http = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "373319423" }
+ams-proto-quic = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "373319423" }
+ams-quic = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "373319423" }
+ams-quic-tls = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "373319423" }
 
 # `ams-tls` N'ENTRE QUE COMME DÉPENDANCE DE DÉVELOPPEMENT, et la nuance compte.
 # Elle est DÉJÀ dans le graphe construit, tirée par `ams-quic-tls` ; ce qu'on
 # déclare ici, c'est le droit de l'appeler NOUS-MÊMES — pour monter le
 # fournisseur QUIC et l'ALPN `h3` de nos configurations TLS, et, dans un essai,
 # le faux serveur de poussée que `--push-roots` doit croire.
-ams-tls = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
+ams-tls = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "373319423" }
 
 # `ams-quic-client` EST UN HARNAIS D'ESSAI, PAS UNE BIBLIOTHÈQUE CLIENTE — voir
 # `docs/transport.md` §3. Elle n'entre donc qu'en dépendance de DÉVELOPPEMENT,
 # et c'est là qu'elle est irremplaçable : c'est un vrai client QUIC sur une
 # vraie socket, et rien d'autre ne peut éprouver notre boucle de bout en bout.
-ams-quic-client = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
+ams-quic-client = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "373319423" }
 
 # `default-features = false` et la liste exacte d'`air-mail-server` : deux
 # fournisseurs cryptographiques activés en même temps, c'est `rustls` qui refuse
