@@ -202,6 +202,9 @@ pub trait Application {
     /// réveillés : une application qui n'aurait de nouvelles que lorsqu'un pair
     /// parle ne saurait rien pendant qu'il se tait, ce qui est exactement le
     /// moment où les délais échoient.
+    ///
+    /// `maintenant` est l'instant de la pile QUIC ([`horloge_quic`], monotone),
+    /// non l'heure murale.
     fn au_tour(&mut self, _maintenant: u64) -> Consignes {
         Consignes::default()
     }
@@ -390,7 +393,7 @@ where
         // combien attendre, la seconde dit quand on s'est réveillé. Réemployer
         // la première ferait croire que rien n'a pris de temps, et les délais
         // n'échoiraient jamais.
-        let avant = maintenant();
+        let avant = horloge_quic();
         let attente = ecoute.prochain_delai(avant);
         let arrivee = tokio::select! {
             // `biased` : l'arrêt est examiné EN PREMIER. Un serveur qu'on ne
@@ -405,7 +408,7 @@ where
             lu = ecoute.socket.recv_from(&mut recu) => Some(lu),
         };
 
-        let maintenant = maintenant();
+        let maintenant = horloge_quic();
         let consignes = application.au_tour(maintenant);
         ecoute.executer(&consignes, application, maintenant);
         ecoute.un_tour(arrivee, &mut recu, application, maintenant);
@@ -419,13 +422,13 @@ where
     // **PREMIER TEMPS** (§5.2) : « n'ouvre plus rien », et l'on continue de
     // servir. Les octets partent tout de suite : un `GOAWAY` qui attendrait le
     // prochain réveil raccourcirait d'autant le délai de grâce.
-    let debut = maintenant();
+    let debut = horloge_quic();
     ecoute.commencer_l_extinction(application);
     ecoute.emettre(&mut place, debut).await;
 
     let echeance = debut.saturating_add(GRACE_EXTINCTION_US);
-    while maintenant() < echeance && ecoute.il_reste_du_monde() {
-        let avant = maintenant();
+    while horloge_quic() < echeance && ecoute.il_reste_du_monde() {
+        let avant = horloge_quic();
         // **BORNÉE PAR L'ÉCHÉANCE** : un délai de retransmission plus lointain
         // qu'elle nous ferait dormir au-delà de l'arrêt qu'on a demandé.
         let attente = ecoute
@@ -437,7 +440,7 @@ where
             () = dormir(Some(attente)) => None,
             lu = ecoute.socket.recv_from(&mut recu) => Some(lu),
         };
-        let maintenant = maintenant();
+        let maintenant = horloge_quic();
         let consignes = application.au_tour(maintenant);
         ecoute.executer(&consignes, application, maintenant);
         ecoute.un_tour(arrivee, &mut recu, application, maintenant);
@@ -451,7 +454,7 @@ where
     // **SECOND TEMPS** : le rang réel de ce qu'on a servi. Il part AVANT la
     // fermeture — une connexion en fermeture n'émet plus un octet de flux, et
     // fermer d'abord jetterait le `GOAWAY` qu'on vient d'écrire.
-    let fin = maintenant();
+    let fin = horloge_quic();
     ecoute.achever_l_extinction(application);
     ecoute.emettre(&mut place, fin).await;
     ecoute.fermer_tout(application, fin);
@@ -915,11 +918,41 @@ async fn attendre_le_reveil(reveil: Option<&tokio::sync::Notify>) {
     }
 }
 
-/// L'instant courant, en microsecondes depuis l'époque.
+/// L'instant courant de la pile QUIC, en microsecondes.
 ///
 /// **EN MICROSECONDES, ET NON EN SECONDES** : les délais de QUIC se comptent en
 /// fractions de trajet — un `PTO` vaut quelques dizaines de millisecondes —, et
 /// une horloge à la seconde les arrondirait tous à zéro ou à un.
+///
+/// # MONOTONE, ET NON L'HEURE MURALE
+///
+/// La pile QUIC compte ses délais — retransmission, inactivité, périodes de
+/// récupération de la congestion — en différences d'instants. **ELLE EXIGE UNE
+/// HORLOGE QUI NE RECULE PAS** (revue de sécurité AMS du 2026-12-14, m2, et sa
+/// contre-revue, M-B). L'heure murale recule à chaque correction de NTP ou
+/// réglage à la main : une période de récupération qui commencerait « dans le
+/// futur » ferait ignorer les pertes suivantes, et un délai d'inactivité reculé
+/// garderait une connexion morte. On compte donc depuis un `Instant` pris au
+/// premier appel, une fois pour tout le processus.
+///
+/// **TOUT CE QUI PARLE À UNE CONNEXION QUIC LIT CETTE HORLOGE-CI** — la boucle,
+/// le tireur, les fermetures d'HTTP/3 —, et rien d'autre : deux origines dans
+/// une même connexion feraient des délais absurdes. Ce qui se date, s'expire
+/// ou se journalise garde [`maintenant`], l'heure murale.
+///
+/// `u64::MAX` si le décompte ne tient pas en 64 bits — plus de cinq cent mille
+/// ans de fonctionnement : le délai sature, il ne repart pas de zéro.
+#[must_use]
+pub fn horloge_quic() -> u64 {
+    static ORIGINE: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let origine = *ORIGINE.get_or_init(std::time::Instant::now);
+    u64::try_from(origine.elapsed().as_micros()).unwrap_or(u64::MAX)
+}
+
+/// L'heure murale, en microsecondes depuis l'époque.
+///
+/// Pour ce qui se date, s'expire ou se journalise — **JAMAIS pour la pile QUIC**,
+/// qui lit [`horloge_quic`].
 #[must_use]
 pub fn maintenant() -> u64 {
     std::time::SystemTime::now()

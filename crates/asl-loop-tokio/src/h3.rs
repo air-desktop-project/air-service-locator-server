@@ -4463,7 +4463,7 @@ impl<'a> Annuaire<'a> {
     /// §8.1 : le code applicatif dit au pair ce qu'il a fait de travers. Sans
     /// lui, il attendrait son délai d'inactivité sans savoir pourquoi.
     fn condamner(connexion: &mut Connection, faute: &ams_h3::Error) {
-        connexion.close_with(faute.close_code(), maintenant());
+        connexion.close_with(faute.close_code(), crate::quic::horloge_quic());
     }
 }
 
@@ -4866,7 +4866,10 @@ impl Application for Annuaire<'_> {
         // session sans liaison juste ne doit pas exister : on ferme, et le pair
         // recommence.
         let Some(liaison) = crate::liaison_de_la_connexion(connexion) else {
-            connexion.close_with(ams_quic_tls::generic_close_code(), maintenant());
+            connexion.close_with(
+                ams_quic_tls::generic_close_code(),
+                crate::quic::horloge_quic(),
+            );
             return;
         };
         let clef = connexion.local_id().as_bytes().to_vec();

@@ -66,7 +66,7 @@ use asl_registre::{Cadre, Operation};
 use asl_store::{Applique, Entrepot, MotifDeRefus};
 use tokio::net::UdpSocket;
 
-use crate::quic::maintenant;
+use crate::quic::{horloge_quic, maintenant};
 
 /// Ce qu'un datagramme peut faire — le tireur n'émet jamais plus grand (§14).
 const DATAGRAMME_MAX: usize = 1_500;
@@ -957,7 +957,7 @@ impl Connexion {
             .map_err(|_| Faute::Tls("l'identifiant d'origine ne se construit pas".to_owned()))?;
 
         let quic = Box::new(
-            Connection::connect(config, serveur, notre, origine, idle_us, maintenant())
+            Connection::connect(config, serveur, notre, origine, idle_us, horloge_quic())
                 .map_err(Faute::Quic)?,
         );
         let mut connexion = Self {
@@ -974,13 +974,13 @@ impl Connexion {
     /// Ferme la connexion proprement (`NO_ERROR`), et dit-le au pair : il
     /// n'a pas à attendre l'inactivité pour l'oublier.
     pub(crate) async fn fermer(mut self) {
-        self.quic.close_with(0, maintenant());
+        self.quic.close_with(0, horloge_quic());
         let _ = self.emettre().await;
     }
 
     /// La cadence de maintien : c'est elle qui tient le mapping ouvert (§2.3).
     pub(crate) fn maintenir(&mut self, keepalive_us: u64) {
-        self.quic.set_keepalive(keepalive_us, maintenant());
+        self.quic.set_keepalive(keepalive_us, horloge_quic());
     }
 
     /// La connexion est-elle encore là ?
@@ -990,9 +990,9 @@ impl Connexion {
 
     /// Mène la poignée de main, exporte la liaison, ouvre les flux HTTP/3.
     async fn poignee_de_main(&mut self) -> Result<(), Faute> {
-        let echeance = maintenant().saturating_add(POIGNEE_MS.saturating_mul(1_000));
+        let echeance = horloge_quic().saturating_add(POIGNEE_MS.saturating_mul(1_000));
         while !self.quic.is_established() {
-            if maintenant() >= echeance {
+            if horloge_quic() >= echeance {
                 return Err(Faute::Delai);
             }
             self.emettre().await?;
@@ -1016,7 +1016,7 @@ impl Connexion {
         loop {
             let ecrit = self
                 .quic
-                .poll_transmit(&mut place, maintenant())
+                .poll_transmit(&mut place, horloge_quic())
                 .map_err(Faute::Quic)?;
             if ecrit == 0 {
                 return Ok(());
@@ -1036,13 +1036,13 @@ impl Connexion {
             Ok(Ok(lus)) => {
                 let mut datagramme = recu.get_mut(..lus).unwrap_or_default().to_vec();
                 self.quic
-                    .on_datagram(&mut datagramme, maintenant())
+                    .on_datagram(&mut datagramme, horloge_quic())
                     .map_err(Faute::Quic)?;
             }
             Ok(Err(quoi)) => return Err(Faute::Socket(quoi)),
             // Rien n'est arrivé : les délais de la connexion échoient quand même.
             Err(_) => {
-                self.quic.on_timeout(maintenant());
+                self.quic.on_timeout(horloge_quic());
             }
         }
         Ok(())
@@ -1087,12 +1087,12 @@ impl Connexion {
                 .map_err(Faute::Http3)?
         };
         self.emettre().await?;
-        let echeance = maintenant().saturating_add(REPONSE_MS.saturating_mul(1_000));
+        let echeance = horloge_quic().saturating_add(REPONSE_MS.saturating_mul(1_000));
         loop {
             if let Some(reponse) = self.h3.take_response(flux) {
                 return Ok(reponse);
             }
-            if maintenant() >= echeance {
+            if horloge_quic() >= echeance {
                 return Err(Faute::Delai);
             }
             self.entretenir(REPONSE_MS.min(500)).await?;
@@ -1120,12 +1120,12 @@ impl Connexion {
 
     /// Attend le statut d'un flux tenu — il arrive avant le corps.
     async fn statut_du_flux(&mut self, flux: StreamId) -> Result<u16, Faute> {
-        let echeance = maintenant().saturating_add(REPONSE_MS.saturating_mul(1_000));
+        let echeance = horloge_quic().saturating_add(REPONSE_MS.saturating_mul(1_000));
         loop {
             if let Some(statut) = self.h3.statut(flux) {
                 return Ok(statut.value());
             }
-            if maintenant() >= echeance {
+            if horloge_quic() >= echeance {
                 return Err(Faute::Delai);
             }
             self.entretenir(REPONSE_MS.min(500)).await?;
