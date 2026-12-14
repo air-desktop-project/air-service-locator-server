@@ -65,12 +65,12 @@ dependencies = [
 [[package]]
 name = "ams-field-codec"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=a105f1306#a105f13069ac30c8756e8a5ee698acd2de00baeb"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=e457c8bc8#e457c8bc83e8c5c5526b9fdde29b9980a4b65e1e"
 
 [[package]]
 name = "ams-h3"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=a105f1306#a105f13069ac30c8756e8a5ee698acd2de00baeb"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=e457c8bc8#e457c8bc83e8c5c5526b9fdde29b9980a4b65e1e"
 dependencies = [
  "ams-proto-h3",
  "ams-proto-http",
@@ -81,7 +81,7 @@ dependencies = [
 [[package]]
 name = "ams-proto-h3"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=a105f1306#a105f13069ac30c8756e8a5ee698acd2de00baeb"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=e457c8bc8#e457c8bc83e8c5c5526b9fdde29b9980a4b65e1e"
 dependencies = [
  "ams-field-codec",
  "ams-proto-http",
@@ -91,17 +91,17 @@ dependencies = [
 [[package]]
 name = "ams-proto-http"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=a105f1306#a105f13069ac30c8756e8a5ee698acd2de00baeb"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=e457c8bc8#e457c8bc83e8c5c5526b9fdde29b9980a4b65e1e"
 
 [[package]]
 name = "ams-proto-quic"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=a105f1306#a105f13069ac30c8756e8a5ee698acd2de00baeb"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=e457c8bc8#e457c8bc83e8c5c5526b9fdde29b9980a4b65e1e"
 
 [[package]]
 name = "ams-quic"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=a105f1306#a105f13069ac30c8756e8a5ee698acd2de00baeb"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=e457c8bc8#e457c8bc83e8c5c5526b9fdde29b9980a4b65e1e"
 dependencies = [
  "ams-proto-quic",
  "ams-quic-crypto",
@@ -110,7 +110,7 @@ dependencies = [
 [[package]]
 name = "ams-quic-crypto"
 version = "0.1.0"
-source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=a105f1306#a105f13069ac30c8756e8a5ee698acd2de00baeb"
+source = "git+https://github.com/air-desktop-project/air-mail-server.git?rev=e457c8bc8#e457c8bc83e8c5c5526b9fdde29b9980a4b65e1e"
 dependencies = [
  "aes",
  "aes-gcm",

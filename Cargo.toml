@@ -338,31 +338,37 @@ rsa = { version = "0.10.0-rc.18", default-features = false, features = ["encodin
 # de destination n'arrêtait pas le parcours (RFC 9000 § 12.2, m1). Même
 # correctif dans la PR AMS #11.
 #
+# **Puis relevé sur `e457c8bc8`** (tag signé `asl-quic-fix-6f0ea51b6.6`), après
+# une contre-revue : jeter l'espace `Initial` « acquittait » ses octets en vol,
+# ce qui faisait croître la fenêtre en démarrage lent — bourrage compris depuis
+# M1 ; ils sont désormais retirés du vol sans toucher à la fenêtre (RFC 9002
+# § 6.4, § A.11). Même correctif dans la PR AMS #11, à fusionner avant celle-ci.
+#
 # `ed25519-dalek` EST PASSÉE EN 3 À CAUSE DE CETTE GREFFE, et il faut le dire :
 # `rustls-rustcrypto` en tire la 3. Rester en 2 aurait mis DEUX implémentations
 # d'Ed25519 dans le même binaire — celui-là même qu'un daemon tiers lie. Le
 # passage n'a coûté aucune ligne de code : `asl-cle` n'emploie que
 # `VerifyingKey`, `SigningKey`, `Signature`, `Signer` et `Verifier`.
 
-ams-h3 = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "a105f1306" }
-ams-proto-h3 = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "a105f1306" }
-ams-proto-http = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "a105f1306" }
-ams-proto-quic = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "a105f1306" }
-ams-quic = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "a105f1306" }
-ams-quic-tls = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "a105f1306" }
+ams-h3 = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
+ams-proto-h3 = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
+ams-proto-http = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
+ams-proto-quic = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
+ams-quic = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
+ams-quic-tls = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
 
 # `ams-tls` N'ENTRE QUE COMME DÉPENDANCE DE DÉVELOPPEMENT, et la nuance compte.
 # Elle est DÉJÀ dans le graphe construit, tirée par `ams-quic-tls` ; ce qu'on
 # déclare ici, c'est le droit de l'appeler NOUS-MÊMES — pour monter le
 # fournisseur QUIC et l'ALPN `h3` de nos configurations TLS, et, dans un essai,
 # le faux serveur de poussée que `--push-roots` doit croire.
-ams-tls = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "a105f1306" }
+ams-tls = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
 
 # `ams-quic-client` EST UN HARNAIS D'ESSAI, PAS UNE BIBLIOTHÈQUE CLIENTE — voir
 # `docs/transport.md` §3. Elle n'entre donc qu'en dépendance de DÉVELOPPEMENT,
 # et c'est là qu'elle est irremplaçable : c'est un vrai client QUIC sur une
 # vraie socket, et rien d'autre ne peut éprouver notre boucle de bout en bout.
-ams-quic-client = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "a105f1306" }
+ams-quic-client = { git = "https://github.com/air-desktop-project/air-mail-server.git", rev = "e457c8bc8" }
 
 # `default-features = false` et la liste exacte d'`air-mail-server` : deux
 # fournisseurs cryptographiques activés en même temps, c'est `rustls` qui refuse
